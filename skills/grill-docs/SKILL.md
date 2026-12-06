@@ -1,58 +1,59 @@
 ---
 name: grill-docs
-description: Sharpen a feature or plan with GLOSSARY.md and ADRs. Supports `auto` mode where frontier subagents answer technical questions and surface only genuine human taste decisions at the end. Use for /grill-docs, "grill with docs", or "grill with docs auto".
+description: Grill a plan or feature while maintaining GLOSSARY.md and ADRs; supports `auto` frontier-panel resolution before a final human taste gate.
 user-invocable: true
 metadata:
   author: Lando-00
-  version: 0.2.0
+  version: 0.2.1
 ---
 
-# Grill with Docs (`interactive` & `auto` Frontier Modes)
+# Grill Docs
 
-Sharpens a plan, ticket, or rough idea while maintaining Matt Pocock's repository artifacts (`GLOSSARY.md`, `docs/adr/NNNN-*.md`, `docs/agents/domain.md`, and `docs/agents/issue-tracker.md` across both **GitHub** and **Azure DevOps**).
+Load `keel_workstream` via `tool_search_tool`.
 
-Search for deferred `keel_workstream` and `keel_advise_skills` tools via `tool_search_tool` first.
+- **`auto` mode** (default when invoked with `auto` or from `keel`): execute Steps 1–5 below.
+- **`interactive` mode** (when invoked without `auto` for live Socratic Q&A): run Step 1, then invoke `grilling` and `domain-modeling` together in frontier rounds.
 
-## Mode Selection
+## Step 1: Bootstrap Repo Docs
 
-- **`auto` mode (Default when user says `auto`, `grill-docs auto`, `grill with docs auto`, or asks for maximum automation)**:
-  Run the **Autonomous Frontier Panel** below so subagents answer every technical, architectural, and codebase question with real evidence, surfacing **only** genuine human taste/product calls at the very end.
-- **`interactive` mode (When user invokes `/grill-docs` without `auto` and wants conversational back-and-forth)**:
-  Load `grilling` and `domain-modeling` together and walk the design tree in frontier rounds.
+1. Open or load the active workstream in `keel_workstream`.
+2. Initialize `docs/agents/issue-tracker.md` and `docs/agents/domain.md` via `keel_workstream` (`init_tracker_docs`) whenever either file is absent.
+3. Read `GLOSSARY.md` (or `GLOSSARY-MAP.md`) and any touched `docs/adr/*.md` files.
 
----
+**Done when:** Active workstream, tracker doc, and existing glossary vocabulary are loaded in context.
 
-## `auto` Mode Workflow
+## Step 2: Partition the Decision Tree
 
-### Step 1: Ensure Workstream & Repo Domain Docs
-1. Call `keel_workstream({ action: "open", ref, title })` if no active workstream is open.
-2. If `docs/agents/issue-tracker.md` or `docs/agents/domain.md` is missing, call `keel_workstream({ action: "init_tracker_docs", trackerMode: "auto" })` (auto-configures GitHub, Azure DevOps `az boards`/`az repos`, or local `.scratch/`).
-3. Read `GLOSSARY.md` (or `GLOSSARY-MAP.md`) and relevant `docs/adr/*.md` if present.
+Enumerate every unsettled question in the request and classify each into one of two buckets:
+- **Empirical / Technical**: existing control flow, state lifecycles, caller blast radius, schema compatibility, SDK behavior, module seam placement, performance, error contracts.
+- **Human Taste / Product**: user-visible behavior preferences, scope cutoffs, business rules, or choosing between two valid domain terms.
 
-### Step 2: Generate the Full Design Question Tree
-Map every unsettled branch of the request and classify each question strictly:
-- **`empirical / technical`** (80–90% of questions): Current subsystem flow, data lifecycles, caller blast radius, schema compatibility, third-party SDK behavior, module seam placement, performance bottlenecks, error handling contracts.
-- **`taste / product`** (10–20% of questions): User-visible UX behavior, product scope cutoffs, business policy rules, or naming a core domain concept where two valid meanings exist.
+**Done when:** Every open question is explicitly classified as either Empirical/Technical or Human Taste/Product.
 
-### Step 3: Resolve Technical Branches via Frontier Subagent Panel
-Never ask the human to answer an `empirical / technical` question!
-1. Inspect the `model` enum on the `task` tool and select **2–3 distinct frontier models across different vendors** when available in this environment (for example, one each from available frontier Claude Opus, Gemini 4, GPT-6.2, or Grok 4.7 slugs; omit `model` to inherit the session model if no explicit slugs apply).
-2. Dispatch those subagents **in parallel** (`mode: "sync"`):
-   - Give each subagent a distinct investigation slice or adversarial lens (e.g., **Runtime Flow & Seams** using `how` + `codebase-design`; **History & Downstream Blast Radius** using `why` + `blast-radius`; **External Specs / Edge Cases** using `research` or `prototype` reasoning).
-   - Require every answer to cite exact `file:line`, commit SHAs, or runnable command output.
-3. Synthesize the panel's findings:
-   - Call `keel_workstream({ action: "add_fact", claim, evidence })` for each verified codebase fact.
-   - Call `keel_workstream({ action: "resolve_decision", topic, decision, rationale, authority: "frontier-panel", seam })` for each technical/architectural choice the evidence settled.
+## Step 3: Frontier Subagent Panel (Empirical Resolution)
 
-### Step 4: Update `GLOSSARY.md` & Draft ADRs Inline
-Load `domain-modeling` rules:
-- Update `GLOSSARY.md` inline (pure ubiquitous domain definitions, zero implementation details) for any new or disambiguated domain terms.
-- Create an ADR in `docs/adr/NNNN-<slug>.md` **only** if a settled architectural choice passes all three bars: (1) hard to reverse, (2) surprising without context, and (3) a genuine trade-off between viable alternatives.
+Resolve all Empirical/Technical questions through code and primary sources:
+1. Select 2–3 distinct frontier model slugs from the `task` tool's `model` enum across different vendors (omit `model` when no explicit multi-vendor slugs apply).
+2. Dispatch synchronous `task` subagents in parallel across distinct slices:
+   - **Architecture & Seams**: trace runtime paths (`how`) and deep module boundaries (`codebase-design`).
+   - **History & Blast Radius**: trace commit rationale (`why`) and downstream callers (`blast-radius`).
+   - **External Specs**: verify third-party APIs or RFCs (`research`) when external dependencies exist.
+3. Record each proven finding (`add_fact`) and settled technical choice (`resolve_decision`, authority `"frontier-panel"`) in `keel_workstream`. Flag cross-layer unknowns that require a full build for `spike-then-carve`.
 
-### Step 5: Single Final Taste Gate (`ask_user`)
-- Log any genuine `taste / product` questions via `keel_workstream({ action: "add_question", questionKind: "product", question })`.
-- If **zero** taste questions remain, report the autonomous summary (settled technical decisions, `GLOSSARY.md`/ADR updates, and recommended module seams) and proceed directly!
-- If **1–4 taste questions** remain:
-  - Present a concise summary of what the frontier panel already resolved on its own.
-  - Call `ask_user` **once** bundling only those genuine human taste decisions, with the panel's recommended default pre-selected on every field!
-  - Record the user's answers via `keel_workstream({ action: "resolve_decision", authority: "human-taste", questionId, ... })`.
+**Done when:** Every Empirical/Technical branch is settled in `keel_workstream` with a concrete `file:line`, commit SHA, or command citation, leaving zero technical questions for the human.
+
+## Step 4: Inline Glossary & ADR Sync
+
+Apply `domain-modeling`:
+- Write resolved ubiquitous domain terms directly into `GLOSSARY.md` (pure domain concepts, zero implementation details).
+- Write an ADR under `docs/adr/NNNN-<slug>.md` only when a choice is hard to reverse, surprising without context, and a genuine trade-off.
+
+**Done when:** `GLOSSARY.md` and any qualifying ADR reflect every domain term and architectural trade-off settled so far.
+
+## Step 5: Taste Gate
+
+1. Log remaining Human Taste/Product choices in `keel_workstream` (`add_question`).
+2. When zero taste choices exist, report the settled summary and finish.
+3. When 1–4 taste choices exist, present a brief summary of what the panel settled, call `ask_user` once with recommended defaults pre-selected, and record the user's answers (`resolve_decision`, authority `"human-taste"`).
+
+**Done when:** Every Human Taste/Product question in `keel_workstream` is resolved.

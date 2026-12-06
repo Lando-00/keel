@@ -1,43 +1,43 @@
 ---
 name: carve
-description: Break down a big prototype PR, spike branch, or oversized diff (on GitHub or Azure DevOps) into clean stacked or parallel PRs with 100% hunk accounting and per-slice Autopilot child sessions. Use for /carve.
+description: Split a prototype PR, spike branch, or oversized diff into 100%-accounted stacked or parallel PRs across GitHub and Azure DevOps.
 user-invocable: true
 metadata:
   author: Lando-00
-  version: 0.2.0
+  version: 0.2.1
 ---
 
-# Carve — Big Prototype PR Breakdown -> Automated Slice Sessions
+# Carve
 
-Turn a working but oversized **Prototype / Spike PR or branch** (on **GitHub** or **Azure DevOps**) into 2–5 small, clean, independently reviewable PRs—spawning one `autopilot` child session per slice with zero silently dropped guards.
+Load `keel_carve`, `keel_workstream`, `keel_advise_skills`, and `keel_worktree` via `tool_search_tool`. Consult [`references/carve-playbook.md`](references/carve-playbook.md) for split-hunk, bridge-shim, and rewrite patterns.
 
-Search for deferred `keel_carve`, `keel_workstream`, `keel_advise_skills`, and `keel_worktree` tools via `tool_search_tool` first. Read [`references/carve-playbook.md`](references/carve-playbook.md) for split-hunk, bridge-shim, and rewrite patterns.
+## Step 1: Pin & Inventory Spike
 
-## Step 1: Pin & Inventory the Prototype Diff
-1. Ensure an active workstream exists in `keel_workstream` (`open` one if `/carve` was invoked standalone).
-2. Commit any uncommitted spike edits onto a `spike/<slug>` branch first so the source snapshot is immutable.
-3. Call `keel_carve({ action: "inventory", prNumber, spikeRef, baseRef })`:
-   - Fetches GitHub PRs (`refs/pull/<n>/head`), Azure DevOps PRs (`az repos pr show` source branch), or any local/remote `spikeRef` into `refs/keel/spikes/<slug>`.
-   - Emits deterministic hunk units `H001..Hnnn` across all modified, added, deleted, renamed, and binary files.
+1. Open or load the active workstream in `keel_workstream`.
+2. Commit any working-tree spike edits onto `spike/<slug>` so the source SHA is immutable.
+3. Run `keel_carve` (`inventory`) against the prototype branch or PR.
 
-## Step 2: Lock a 100% Hunk Ledger & Lean-Autopilot Slice DAG
-Load `codebase-design` + `principle-sequence-verifiable-units`:
-1. Harvest proven data shapes, edge-case guards, and architectural lessons from the spike into `keel_workstream({ action: "resolve_decision", ... })`.
-2. Map **100% of `H001..Hnnn`** in `keel_carve({ action: "plan", slices, ledger })`:
-   - `slice`: `{ disposition: "slice", slices: ["01-seam"] }` (or `slices: ["01-seam", "02-core"], splitNote: "..."` when one contiguous hunk spans two stacked PRs).
-   - `rewrite`: `{ disposition: "rewrite", slices: ["02-core"], reason: "...", verification: "..." }` — prototype shortcut replaced by clean TDD code; names the behavioral test + review check.
-   - `drop`: `{ disposition: "drop", reason: "..." }` — temporary debug logging or spike scaffolding excluded.
-3. Also register the slice DAG in `keel_workstream({ action: "set_strategy", strategy: "spike-then-carve", rationale, slices })` so each slice gets a self-contained Lean Autopilot `packet` (`exitPredicate`, `recommendedSkills`, `maxFixRounds: 2`).
+**Done when:** `refs/keel/spikes/<slug>` is pinned and every changed, renamed, deleted, or binary file is indexed into `H001..Hnnn`.
 
-## Step 3: Spawn Per-Slice Autopilot Child Sessions (or CLI Worktrees)
-- **If no Companion `Learn` session exists yet** and `create_session` is available, spawn `Learn: <Title>` (`mode: "interactive"`, `coordinate_with_creator: false`, `packetTarget: "teach"`).
-- **In GitHub Copilot App (`create_session` available)**:
-  - For independent slices off `baseRef`: spawn parallel `create_session` workers (`mode: "autopilot"`, `notify_on_idle: "once"`), passing `keel_workstream({ action: "packet", packetTarget: "ticket", sliceId })`.
-  - For stacked slices (`pr-stack` on GitHub; chained `--target-branch` on ADO): spawn bottom-to-top, waiting for each parent slice to commit, pass `keel_carve({ action: "audit", mode: "slice", sliceId })`, and push its branch before creating the next child session with `base_branch`!
-- **In Copilot CLI**:
-  - Create `<repo>.worktrees\<slug>-<sliceId>` via `keel_worktree` and dispatch background `task` subagents per slice, running `mattpocock-skills:tdd`, `keel_carve(mode: "slice")`, `deslop`, and 2-axis `code-review`.
+## Step 2: Lock 100% Hunk Ledger & Slice Graph
 
-## Step 4: Stack-Top Residual Audit & Spike Closeout
-1. At the top slice (or temporary local merge ref when slices are independent off `main`), run `keel_carve({ action: "audit", mode: "stack-top", headRef: "<topHead>" })`.
-2. **Hard gate**: Require `unaccountedDrift` to be empty (`[]`) and confirm every `accountedRewrites` entry passed its behavioral test + `code-review`.
-3. Link the stack (`pr-stack` on GitHub or PR links on ADO) and close/abandon the unmerged Spike PR.
+Invoke `codebase-design` and `principle-sequence-verifiable-units`:
+1. Harvest proven data shapes and edge-case lessons into `keel_workstream` (`resolve_decision` / `add_fact`).
+2. Save the total hunk partition in `keel_carve` (`plan`), assigning every `H001..Hnnn` to `slice` (adding a `splitNote` when one hunk spans two stacked PRs), `rewrite` (naming its replacement reason and behavioral test), or `drop` (naming why the spike scaffolding is excluded).
+3. Lock the matching slice DAG in `keel_workstream` (`set_strategy` -> `spike-then-carve`).
+
+**Done when:** `keel_carve` (`plan`) succeeds with 100% of `H001..Hnnn` accounted for and acyclic slice dependencies locked in `keel_workstream`.
+
+## Step 3: Build & Audit Slices
+
+Launch per-slice workers using [`../keel/references/execute-and-ship.md`](../keel/references/execute-and-ship.md). Inside each slice worker, run `keel_carve` (`audit`, `mode: "slice"`) alongside its **exit predicate** before opening the slice PR.
+
+**Done when:** Every planned slice has an open PR, passes its `mode: "slice"` bleed/completeness audit, and passes its `rewrite` behavioral tests.
+
+## Step 4: Stack-Top Drift Gate & Closeout
+
+1. Run `keel_carve` (`audit`, `mode: "stack-top"`) at the top slice tip (or a temporary local merge commit when slices branch independently off trunk).
+2. Port any forgotten prototype guard surfaced in `unaccountedDrift` into its owning slice, or explicitly record an intentional `drop`/`rewrite` update and re-audit.
+3. Link the stack and close the unmerged Spike PR.
+
+**Done when:** `mode: "stack-top"` reports zero `unaccountedDrift`, all `rewrite` verdicts are green, and the Spike PR is superseded.

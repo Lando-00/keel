@@ -141,25 +141,76 @@ check("extensions/keel/extension.json satisfies dormant activation contract", ()
     return `${manifest.commands.length} cmds, ${manifest.tools.length} tools, ${manifest.canvases.length} canvases (${bytes}B)`;
 });
 
-check("every skill has valid frontmatter, matching directory name, and <= 60-word description", () => {
+check("every skill has valid frontmatter, matching directory name, and <= 32-word pointer", () => {
     const all = loadSkills();
+    const counts = [];
     for (const s of all) {
         const declared = /^name:\s*(\S+)\s*$/m.exec(s.front)?.[1];
         if (declared !== s.dir) {
             throw new Error(`skills/${s.dir}/SKILL.md declares name '${declared}'`);
         }
         const descMatch = /^description:\s*(.+)$/m.exec(s.front);
-        if (!descMatch || descMatch[1].trim().length < 20) {
+        if (!descMatch || descMatch[1].trim().length < 15) {
             throw new Error(`skills/${s.dir}/SKILL.md has missing or too-short description`);
         }
         const wordCount = descMatch[1].trim().split(/\s+/).length;
-        if (wordCount > 60) {
+        if (wordCount > 32) {
             throw new Error(
-                `skills/${s.dir}/SKILL.md description is ${wordCount} words (keep <= 60 for context hygiene)`,
+                `skills/${s.dir}/SKILL.md description is ${wordCount} words (keep <= 32 for tight context pointers)`,
             );
         }
+        counts.push(`${s.dir}:${wordCount}w`);
     }
-    return `${all.length} skills (${all.map((s) => s.dir).join(", ")})`;
+    return counts.join(", ");
+});
+
+check("procedural skill stages/steps end with explicit 'Done when:' criteria", () => {
+    const procedural = ["keel", "grill-docs", "carve"];
+    const all = loadSkills().filter((s) => procedural.includes(s.dir));
+    let totalGates = 0;
+    for (const s of all) {
+        const sections = s.body.split(/^##\s+(?:Stage|Step)\s+\d+/m).slice(1);
+        if (sections.length === 0) {
+            throw new Error(`skills/${s.dir}/SKILL.md has no Stage/Step sections`);
+        }
+        for (let i = 0; i < sections.length; i++) {
+            if (!/\*\*Done when:\*\*/.test(sections[i])) {
+                throw new Error(
+                    `skills/${s.dir}/SKILL.md section ${i + 1} is missing an explicit '**Done when:**' completion criterion`,
+                );
+            }
+            totalGates++;
+        }
+    }
+    return `${totalGates} stage/step gates verified`;
+});
+
+check("skills do not cache internal extension.json parameter names in prose", () => {
+    const ownedSchemaKeys = [
+        "diagramNodes",
+        "diagramEdges",
+        "correctIndex",
+        "ownedGlobs",
+        "spikeCandidate",
+        "maxFixRounds",
+        "estimatedPrs",
+        "questionKind",
+        "packetTarget",
+        "staleAfterRebase",
+    ];
+    const mdFiles = walkFiles(join(ROOT, "skills"), (_full, name) => name.endsWith(".md"));
+    const offenders = [];
+    for (const file of mdFiles) {
+        const text = readFileSync(file, "utf8");
+        const hit = ownedSchemaKeys.filter((k) => new RegExp(`\\b${k}\\b`).test(text));
+        if (hit.length > 0) {
+            offenders.push(`${relative(ROOT, file)}: ${hit.join(", ")}`);
+        }
+    }
+    if (offenders.length > 0) {
+        throw new Error(`Schema parameters restated in skill prose -> ${offenders.join("; ")}`);
+    }
+    return `${ownedSchemaKeys.length} schema keys guarded`;
 });
 
 check("every relative markdown link resolves on disk", () => {

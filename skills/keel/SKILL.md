@@ -1,78 +1,43 @@
 ---
 name: keel
-description: Automated 10x engineering orchestrator across GitHub and Azure DevOps: auto-grill with frontier subagents, advise pstack/Matt skills, spawn a parallel Teach session, and run per-ticket Autopilot child sessions. Use for /keel or picking up work items.
+description: Orchestrate end-to-end engineering work items across GitHub and Azure DevOps: auto-grill, lock ticket graphs, and launch parallel Teach plus Autopilot sessions.
 user-invocable: true
 metadata:
   author: Lando-00
-  version: 0.2.0
+  version: 0.2.1
 ---
 
-# Keel — Automated 10x Engineering Orchestrator
+# Keel
 
-Drive work items from intake to verified PRs with **minimal human-in-the-loop friction**, reusing the best of `mattpocock-skills`, `pstack`, `porthole`, and GitHub Copilot App across both **GitHub** and **Azure DevOps**.
+Load `keel_workstream`, `keel_advise_skills`, `keel_worktree`, and `keel_carve` via `tool_search_tool`.
 
-Search for deferred `keel_workstream`, `keel_advise_skills`, `keel_worktree`, and `keel_carve` tools via `tool_search_tool` first.
+## Stage 1: Intake
 
----
+1. Open or resume the workstream with `keel_workstream` (`open` or `status`).
+2. State the user's goal, the root problem, and the expected blast radius in three sentences.
+3. Route by starting state:
+   - **Active workstream in `carve` or `execute`** -> jump directly to Stage 4.
+   - **Bug or regression** -> ensure repo tracker docs exist (`keel_workstream` `init_tracker_docs`), invoke `diagnosing-bugs` to establish one deterministic **red** reproduction command, then jump to Stage 3 (`single-surgical`).
+   - **Feature, design, or refactor** -> continue to Stage 2.
 
-## Stage 1: Intake & Repo/Forge Sync
+**Done when:** An active workstream is recorded in `keel_workstream` and the starting route is stated.
 
-1. Call `keel_workstream({ action: "open", ref, title })` — resolves GitHub issues/PRs (`#142`, URLs) **and** Azure DevOps work items (`AB#1234`, `dev.azure.com/.../_workitems/edit/1234`), and detects `forge` (`github` | `azdo` | `local`).
-2. If `docs/agents/issue-tracker.md` or `docs/agents/domain.md` is missing in the repo, call `keel_workstream({ action: "init_tracker_docs", trackerMode: "auto" })` so Matt's skills and `GLOSSARY.md` conventions work out-of-the-box.
-3. Restate the goal, problem, and expected blast radius in 2–3 plain sentences.
-   - If resuming an active workstream already in `execute` or `carve`, jump straight to that stage!
-   - If the request is a **bug / regression**, load `diagnosing-bugs` first to get a deterministic red repro command, then jump to Stage 3 (`single-surgical`).
+## Stage 2: Grill & Domain Alignment
 
----
+Invoke the `grill-docs` skill (`auto` mode by default; `interactive` mode only when the user explicitly requests back-and-forth Q&A).
 
-## Stage 2: Auto-Grill with Docs (`grill-docs`)
+**Done when:** Every technical branch is settled with cited evidence, `GLOSSARY.md` and qualifying ADRs are updated, and zero open `product` questions remain in `keel_workstream`.
 
-Load the `grill-docs` skill in **`auto` mode** by default (unless the user explicitly asked for manual conversational grilling):
-1. Dispatch a multi-vendor frontier subagent panel to trace the codebase (`how`, `why`, `blast-radius`, `research`) and autonomously answer every technical/architectural question with cited `file:line` proof.
-2. Update `GLOSSARY.md` inline and write any qualifying 3-bar ADR in `docs/adr/`.
-3. Surface **only** genuine human taste / UX / scope choices at the end in a single `ask_user` call (with recommended defaults), recording every answer in `keel_workstream`.
+## Stage 3: Spec, Skill Stamp & PR Strategy
 
----
+1. Call `keel_advise_skills` on the workstream summary. Execute any Spec-Creation skills it flags (`codebase-design` + `architect` / `arena` for module boundaries; `interrogate` for security or concurrency; `prototype` for isolated state or UI probes).
+2. Select the PR strategy and count using [`references/pr-strategies.md`](references/pr-strategies.md).
+3. Lock the strategy and acyclic ticket DAG in `keel_workstream` (`set_strategy`), giving every slice a disjoint **file fence**, a checkable **exit predicate**, and its advised skill stamp. Mirror slices to the configured tracker when requested.
 
-## Stage 3: Spec, Skill Advisor & Lean-Autopilot Ticket Blueprint
+**Done when:** `keel_workstream` holds a locked strategy and an acyclic, file-fenced slice graph (or explicit spike hypotheses for `spike-then-carve`).
 
-1. **Run the Skill Advisor**: Call `keel_advise_skills({ description, stage: "both" })`.
-   - Run any high-value **Spec-Creation** `pstack` skills it flags before locking the plan (e.g., `codebase-design` + `architect` / `arena` for cross-cutting boundaries; `interrogate` for security/concurrency specs; `prototype` for isolated UX/state probes).
-2. **Choose PR Count & Strategy** (see [`references/pr-strategies.md`](references/pr-strategies.md)):
-   - `single-surgical` (1 PR) | `spike-then-carve` (1 unmerged Prototype PR -> `/carve`) | `prefactor-then-feature` (2 PRs) | `tracer-slices` (2–5 vertical PRs) | `expand-migrate-contract` (1 + N parallel + 1) | `parallel-integration`.
-3. **Lock the Lean-Autopilot Ticket DAG**:
-   Call `keel_workstream({ action: "set_strategy", strategy, rationale, slices })` where every ticket slice defines:
-   - `sliceId`, `title`, `summary`, `dependsOn` (acyclic DAG)
-   - `ownedGlobs` (**disjoint** across parallel tickets — `keel_workstream` enforces this!)
-   - `exitPredicate` (exact checkable test/build/probe command)
-   - `recommendedSkills` (from `keel_advise_skills` — selective `thermos` / `benchmark-checklist` / UI check only where signals apply, **no** blanket swarm bloat)
-   - `maxFixRounds: 2` (2-retry cap before escalating a blocker)
-   *(Optional: if the user asked to publish issues to GitHub Issues, ADO Boards, or `.scratch/`, mirror the slices per `docs/agents/issue-tracker.md`.)*
+## Stage 4: Dual Launch & Verification
 
----
+Follow [`references/execute-and-ship.md`](references/execute-and-ship.md) to spawn the parallel **Companion Teach** session alongside **Autopilot** ticket workers, advance the **ready frontier** on idle notifications, and verify every PR before landing.
 
-## Stage 4: Automated Launch — Companion `Teach` Session + Per-Ticket Child Sessions
-
-Read [`references/execute-and-ship.md`](references/execute-and-ship.md) and launch immediately once the plan is set:
-
-### A. Spawn the Parallel Companion `Teach` Session (Copilot App)
-Whenever `create_session` is available (unless single-line trivial edit or user opted out):
-1. Call `keel_workstream({ action: "packet", packetTarget: "teach" })` to build the learning kickoff prompt.
-2. Call `create_session`:
-   - `name`: `"Learn: <Short Title>"`
-   - `coordinate_with_creator`: `false` (independent so user Q&A never interrupts Autopilot workers)
-   - `kickoff`: `{ mode: "interactive", prompt: <teachPacket> }`
-3. Record its ID via `keel_workstream({ action: "record_learn_session", learnSessionId })`.
-
-### B. Spawn One `Autopilot` Child Session Per Ready Ticket
-1. Query `keel_workstream({ action: "frontier" })`.
-2. **If `strategy === "spike-then-carve"` and no spike exists yet**:
-   - Build `packetTarget: "spike"` and launch 1 `autopilot` child session (`coordinate_with_creator: true`, `notify_on_idle: "once"`). When it finishes and records `record_spike`, invoke `carve` to split it into clean slice sessions!
-3. **For all ready frontier tickets (`ready[]`)**:
-   - **In GitHub Copilot App (`create_session` available)**:
-     - For each ready ticket, call `keel_workstream({ action: "packet", packetTarget: "ticket", sliceId })`.
-     - Spawn `create_session` (`workspace_type: "worktree"`, `coordinate_with_creator: true`, `notify_on_idle: "once"`, `base_branch`: omitted for trunk slices, or set to parent slice's pushed `branch` for stacked layers, `kickoff: { mode: "autopilot", prompt: <ticketPacket> }`).
-     - Record `childSessionId` and `state: "in_progress"` via `update_slice`, then **end your turn cleanly** to await idle notifications (never poll in a sleep loop!).
-     - As each child notifies idle, verify its reported SHA/PR, mark `update_slice`, recompute `frontier`, and spawn any newly unblocked downstream layers!
-   - **In Copilot CLI (`create_session` absent)**:
-     - Create `<repo>.worktrees\<slug>-<sliceId>` via `keel_worktree({ action: "ensure", ... })` and dispatch parallel background `task` workers (`mode: "background"`) with the exact same `ticketPacket`!
+**Done when:** The Companion Teach session is live, every ticket slice (or spike -> `carve` stack) has an open, verified PR at its current HEAD SHA, and any repo-environment lesson is surfaced for `/mattpocock-skills:retro` or `correct`.

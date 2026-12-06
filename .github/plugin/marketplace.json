@@ -6,13 +6,13 @@
   },
   "metadata": {
     "description": "Personal marketplace for the Keel 10x engineering Copilot CLI & App plugin",
-    "version": "0.2.0"
+    "version": "0.2.1"
   },
   "plugins": [
     {
       "name": "keel",
       "description": "Automated 10x engineering workflows across GitHub & Azure DevOps: auto-grill with frontier subagents, pstack/Matt skill advisor, parallel Teach + per-ticket Autopilot child sessions, and /carve spike splitting.",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "source": ".",
       "autoUpdate": true
     }
