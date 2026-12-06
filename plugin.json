@@ -1,0 +1,23 @@
+{
+  "name": "keel",
+  "description": "Automated 10x engineering workflows across GitHub & Azure DevOps: auto-grill with frontier subagents, pstack/Matt skill advisor, parallel Teach + per-ticket Autopilot child sessions, and /carve spike splitting.",
+  "version": "0.2.0",
+  "author": {
+    "name": "Lando-00",
+    "url": "https://github.com/Lando-00"
+  },
+  "homepage": "https://github.com/Lando-00/keel",
+  "repository": "https://github.com/Lando-00/keel",
+  "license": "MIT",
+  "category": "productivity",
+  "keywords": [
+    "workflow",
+    "autopilot",
+    "pr-stack",
+    "azure-devops",
+    "worktree",
+    "copilot-cli"
+  ],
+  "skills": "skills/",
+  "extensions": "extensions/"
+}

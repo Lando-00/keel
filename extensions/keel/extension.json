@@ -1,0 +1,554 @@
+{
+  "schemaVersion": 1,
+  "initialization": "module",
+  "commands": [
+    {
+      "name": "workitem",
+      "description": "Inspect or manage Keel workstreams (0 tokens): /workitem [status | list | open <ref> | use <slug> | frontier | packet [teach|ticket <id>|spike] | init-ado | doctor]"
+    },
+    {
+      "name": "wt",
+      "description": "Manage sibling git worktrees (<repo>.worktrees\\<slug>): /wt [list | audit | ensure <slug> [baseRef] | rm <slug> [--force]]"
+    },
+    {
+      "name": "advise",
+      "description": "Recommend pstack, Matt Pocock, and Keel skills + PR strategy for a spec or ticket: /advise <description>"
+    },
+    {
+      "name": "carve-status",
+      "description": "Inspect pinned spike diff inventory and PR carve ledger status: /carve-status [workstream]"
+    }
+  ],
+  "tools": [
+    {
+      "name": "keel_workstream",
+      "description": "Manage a 10x engineering workstream across GitHub and Azure DevOps: auto-grill facts/decisions, Lean Autopilot ticket DAG & ready frontier, per-ticket/Teach kickoff packets, SHA-bound verdicts, and repo tracker setup.",
+      "defer": "auto",
+      "exposure": "automatic",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "open",
+              "status",
+              "json",
+              "list",
+              "switch",
+              "add_fact",
+              "add_question",
+              "resolve_decision",
+              "set_strategy",
+              "frontier",
+              "record_learn_session",
+              "record_spike",
+              "update_slice",
+              "packet",
+              "init_tracker_docs",
+              "doctor"
+            ],
+            "description": "Operation to perform."
+          },
+          "slug": {
+            "type": "string",
+            "description": "Optional workstream slug (defaults to active workstream)."
+          },
+          "title": {
+            "type": "string",
+            "description": "Workstream title (for 'open')."
+          },
+          "ref": {
+            "type": "string",
+            "description": "GitHub '#142', Azure DevOps 'AB#1234' / URL, or prompt summary (for 'open')."
+          },
+          "baseBranch": {
+            "type": "string",
+            "description": "Base branch, e.g. 'main'."
+          },
+          "trackerMode": {
+            "type": "string",
+            "enum": ["auto", "azdo", "github", "local"],
+            "description": "Tracker template for 'init_tracker_docs' (default 'auto')."
+          },
+          "claim": {
+            "type": "string",
+            "description": "Verified empirical fact statement."
+          },
+          "evidence": {
+            "type": "string",
+            "description": "File:line, command output, commit SHA, or benchmark proof."
+          },
+          "questionKind": {
+            "type": "string",
+            "enum": ["empirical", "product"],
+            "description": "'empirical' (agent-provable) or 'product' (genuine human taste choice)."
+          },
+          "question": {
+            "type": "string",
+            "description": "Open question text."
+          },
+          "spikeCandidate": {
+            "type": "boolean",
+            "description": "True when an empirical question should be answered by a spike."
+          },
+          "topic": {
+            "type": "string",
+            "description": "Decision topic."
+          },
+          "decision": {
+            "type": "string",
+            "description": "Chosen option."
+          },
+          "rationale": {
+            "type": "string",
+            "description": "Why this option or PR strategy won."
+          },
+          "authority": {
+            "type": "string",
+            "description": "Who settled it (e.g. 'human-taste', 'frontier-panel', 'spike-finding')."
+          },
+          "questionId": {
+            "type": "string",
+            "description": "Optional open question ID (e.g. 'Q01') resolved by this decision."
+          },
+          "adrPath": {
+            "type": "string",
+            "description": "Optional repo ADR path if an ADR was written."
+          },
+          "prototypeSnippet": {
+            "type": "string",
+            "description": "Optional compact type/state-machine snippet harvested from a prototype/spike."
+          },
+          "seam": {
+            "type": "string",
+            "description": "Optional module interface seam agreed for testing/slicing."
+          },
+          "learnSessionId": {
+            "type": "string",
+            "description": "Session ID of the parallel Companion Teach child session."
+          },
+          "strategy": {
+            "type": "string",
+            "enum": [
+              "single-surgical",
+              "spike-then-carve",
+              "prefactor-then-feature",
+              "tracer-slices",
+              "expand-migrate-contract",
+              "parallel-integration"
+            ],
+            "description": "Chosen PR decomposition strategy."
+          },
+          "estimatedPrs": {
+            "type": "integer",
+            "description": "Estimated number of PRs."
+          },
+          "spikeHypotheses": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Empirical hypotheses a spike PR/branch will test."
+          },
+          "slices": {
+            "type": "array",
+            "description": "Ordered PR ticket slices with acyclic dependsOn, disjoint ownedGlobs, and checkable exitPredicate.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "sliceId": { "type": "string" },
+                "title": { "type": "string" },
+                "summary": { "type": "string" },
+                "dependsOn": { "type": "array", "items": { "type": "string" } },
+                "tddMode": {
+                  "type": "string",
+                  "enum": ["mattpocock-seam", "pstack-regression", "none-mechanical"]
+                },
+                "files": { "type": "array", "items": { "type": "string" } },
+                "ownedGlobs": { "type": "array", "items": { "type": "string" } },
+                "exitPredicate": { "type": "string" },
+                "recommendedSkills": { "type": "array", "items": { "type": "string" } },
+                "maxFixRounds": { "type": "integer" },
+                "verificationCmds": { "type": "array", "items": { "type": "string" } }
+              },
+              "required": ["sliceId", "title"]
+            }
+          },
+          "branch": { "type": "string" },
+          "worktreePath": { "type": "string" },
+          "childSessionId": { "type": "string" },
+          "baseSha": { "type": "string" },
+          "headSha": { "type": "string" },
+          "prNumber": { "type": "integer" },
+          "prUrl": { "type": "string" },
+          "findings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "claim": { "type": "string" },
+                "evidence": { "type": "string" }
+              }
+            }
+          },
+          "sliceId": { "type": "string" },
+          "state": {
+            "type": "string",
+            "enum": ["planned", "in_progress", "verified", "pr_open", "merged", "blocked"]
+          },
+          "checks": {
+            "type": "object",
+            "properties": {
+              "testsPassed": { "type": "boolean" },
+              "codeReviewClean": { "type": "boolean" },
+              "carveAuditClean": { "type": "boolean" }
+            }
+          },
+          "notes": { "type": "string" },
+          "packetTarget": {
+            "type": "string",
+            "enum": ["overview", "spike", "slice", "ticket", "teach"],
+            "description": "Self-contained kickoff prompt/packet kind ('ticket' for Autopilot child sessions, 'teach' for Companion Learning session)."
+          }
+        },
+        "required": ["action"]
+      }
+    },
+    {
+      "name": "keel_advise_skills",
+      "description": "Recommend relevant pstack, Matt Pocock, Porthole, and Keel skills plus PR strategy and Lean Autopilot gates for a spec or ticket description.",
+      "defer": "auto",
+      "exposure": "automatic",
+      "idempotent": true,
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "description": {
+            "type": "string",
+            "description": "Summary of the feature, spec, bug, or ticket."
+          },
+          "signals": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "ambiguous-product",
+                "unfamiliar-codebase",
+                "schema-or-api",
+                "architecture-boundary",
+                "concurrency",
+                "performance",
+                "security-or-auth",
+                "bug",
+                "ui",
+                "wide-refactor",
+                "external-api",
+                "prototype-spike"
+              ]
+            },
+            "description": "Optional explicit risk/shape signals (auto-augmented from description keywords)."
+          },
+          "stage": {
+            "type": "string",
+            "enum": ["spec", "ticket", "both"],
+            "description": "Whether advising Spec Creation, Ticket Execution, or both (default 'both')."
+          },
+          "format": {
+            "type": "string",
+            "enum": ["text", "json"],
+            "description": "Output format (default 'json')."
+          }
+        },
+        "required": ["description"]
+      }
+    },
+    {
+      "name": "keel_worktree",
+      "description": "Create, reuse, list, audit, or safely remove git worktrees strictly under `<mainRepoParent>\\<repoName>.worktrees\\<slug>`, even from inside an existing linked worktree.",
+      "defer": "auto",
+      "exposure": "automatic",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": ["ensure", "list", "audit", "remove"],
+            "description": "Worktree lifecycle operation."
+          },
+          "slug": {
+            "type": "string",
+            "description": "Worktree folder slug under `<repo>.worktrees\\<slug>`."
+          },
+          "branch": {
+            "type": "string",
+            "description": "Git branch name to create or check out (defaults to `keel/<slug>`)."
+          },
+          "baseRef": {
+            "type": "string",
+            "description": "Base branch or commit when creating a new branch."
+          },
+          "force": {
+            "type": "boolean",
+            "description": "Force removal even when dirty or unpushed (default false)."
+          }
+        },
+        "required": ["action"]
+      }
+    },
+    {
+      "name": "keel_carve",
+      "description": "Snapshot a prototype/spike PR or branch (GitHub or Azure DevOps) into hunk units (`H001..Hnnn`), validate a 100%-accounted multi-PR carve ledger (`slice`, `rewrite`, `drop`), and audit slices or stack-top for unaccounted drift.",
+      "defer": "auto",
+      "exposure": "automatic",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": ["status", "inventory", "plan", "audit"],
+            "description": "Carve operation."
+          },
+          "slug": {
+            "type": "string",
+            "description": "Optional workstream slug (defaults to active workstream)."
+          },
+          "spikeRef": {
+            "type": "string",
+            "description": "Branch or commit ref of the prototype/spike (works on GitHub, Azure DevOps, and local repos)."
+          },
+          "prNumber": {
+            "type": "integer",
+            "description": "Optional GitHub or Azure DevOps PR number to fetch into `refs/keel/spikes/<slug>`."
+          },
+          "baseRef": {
+            "type": "string",
+            "description": "Base branch or SHA against which the spike or slice is diffed."
+          },
+          "slices": {
+            "type": "array",
+            "description": "Ordered PR slices for 'plan'.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "sliceId": { "type": "string" },
+                "title": { "type": "string" },
+                "summary": { "type": "string" },
+                "dependsOn": { "type": "array", "items": { "type": "string" } },
+                "tddMode": {
+                  "type": "string",
+                  "enum": ["mattpocock-seam", "pstack-regression", "none-mechanical"]
+                },
+                "verificationCmds": { "type": "array", "items": { "type": "string" } }
+              },
+              "required": ["sliceId", "title"]
+            }
+          },
+          "ledger": {
+            "type": "object",
+            "description": "Map of every `H001..Hnnn` -> `{ disposition: 'slice'|'rewrite'|'drop', slices?: string[], splitNote?: string, reason?: string, verification?: string }`."
+          },
+          "mode": {
+            "type": "string",
+            "enum": ["slice", "stack-top"],
+            "description": "Audit a single slice or compare stack-top directly against spikeSha."
+          },
+          "sliceId": { "type": "string", "description": "Target sliceId when mode='slice'." },
+          "headRef": {
+            "type": "string",
+            "description": "Git ref/SHA to audit (defaults to 'HEAD')."
+          }
+        },
+        "required": ["action"]
+      }
+    }
+  ],
+  "canvases": [
+    {
+      "id": "skill-flow-atlas",
+      "displayName": "Skill Flow Atlas",
+      "description": "Interactive workflow diagram showing how and in what order to use Keel, Matt Pocock Skills, pstack, and Porthole across GitHub and Azure DevOps.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "atlasId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+          },
+          "view": {
+            "type": "string",
+            "enum": ["keel-pipeline", "carve-flow", "pr-strategies", "catalog"]
+          },
+          "scenario": {
+            "type": "string",
+            "enum": ["all", "auto-tickets", "spike-and-carve", "quick-bug", "ado-work"]
+          },
+          "selectedNodeId": {
+            "type": "string"
+          }
+        }
+      },
+      "actions": [
+        {
+          "name": "select_node",
+          "description": "Select and focus a specific skill or stage node in the diagram.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "nodeId": { "type": "string" }
+            },
+            "required": ["nodeId"]
+          }
+        },
+        {
+          "name": "set_view",
+          "description": "Switch the active diagram tab or highlighted scenario path.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "view": {
+                "type": "string",
+                "enum": ["keel-pipeline", "carve-flow", "pr-strategies", "catalog"]
+              },
+              "scenario": {
+                "type": "string",
+                "enum": ["all", "auto-tickets", "spike-and-carve", "quick-bug", "ado-work"]
+              },
+              "selectedNodeId": { "type": "string" }
+            }
+          }
+        },
+        {
+          "name": "get_state",
+          "description": "Return the active tab, scenario, selected node, and node IDs.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {}
+          }
+        }
+      ]
+    },
+    {
+      "id": "keel-learn",
+      "displayName": "Keel Learning Studio",
+      "description": "Visual companion canvas for learning codebase architecture, interactive data-flow diagrams, GLOSSARY.md concepts, and active-recall quizzes while Autopilot tickets build.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "topicId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+            "description": "Stable topic or workstream slug (e.g. '142-auth-lease')."
+          },
+          "title": { "type": "string" },
+          "mission": { "type": "string" },
+          "activeTab": {
+            "type": "string",
+            "enum": ["diagram", "concepts", "quiz"]
+          }
+        }
+      },
+      "actions": [
+        {
+          "name": "publish_lesson",
+          "description": "Publish or update interactive architecture diagram nodes/edges, glossary concept cards, and active-recall quiz cards for a topic.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "topicId": { "type": "string" },
+              "title": { "type": "string" },
+              "mission": { "type": "string" },
+              "summary": { "type": "string" },
+              "activeTab": {
+                "type": "string",
+                "enum": ["diagram", "concepts", "quiz"]
+              },
+              "diagramNodes": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": { "type": "string" },
+                    "col": { "type": "number" },
+                    "row": { "type": "number" },
+                    "badge": { "type": "string" },
+                    "title": { "type": "string" },
+                    "detail": { "type": "string" },
+                    "codeRef": { "type": "string" }
+                  },
+                  "required": ["id", "title"]
+                }
+              },
+              "diagramEdges": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "from": { "type": "string" },
+                    "to": { "type": "string" },
+                    "label": { "type": "string" }
+                  },
+                  "required": ["from", "to"]
+                }
+              },
+              "concepts": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "term": { "type": "string" },
+                    "definition": { "type": "string" },
+                    "whyItMatters": { "type": "string" },
+                    "codeRef": { "type": "string" }
+                  },
+                  "required": ["term", "definition"]
+                }
+              },
+              "quizzes": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "question": { "type": "string" },
+                    "options": { "type": "array", "items": { "type": "string" } },
+                    "correctIndex": { "type": "integer" },
+                    "explanation": { "type": "string" }
+                  },
+                  "required": ["question", "options", "correctIndex"]
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "select_section",
+          "description": "Switch the active tab on the learning canvas ('diagram', 'concepts', or 'quiz').",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "activeTab": {
+                "type": "string",
+                "enum": ["diagram", "concepts", "quiz"]
+              }
+            },
+            "required": ["activeTab"]
+          }
+        },
+        {
+          "name": "get_lesson",
+          "description": "Read the current lesson payload for this panel's topic.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {}
+          }
+        }
+      ]
+    }
+  ]
+}
