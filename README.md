@@ -49,7 +49,7 @@ copilot plugin install porthole@porthole-marketplace
 | --- | --- |
 | `/workitem` | Inspect/manage workstreams: `status`, `list`, `open <ref>`, `use <slug>`, `frontier`, `packet [teach\|ticket <id>\|spike]`, `init-ado`, `doctor` |
 | `/wt` | Manage sibling worktrees strictly under `<repo>.worktrees\<slug>`: `list`, `audit`, `ensure <slug> [baseRef]`, `rm <slug> [--force]` |
-| `/advise <summary>` | Deterministically recommend `pstack` & Matt skills + PR strategy for a spec or ticket |
+| `/advise [summary]` | Deterministically recommend `pstack` & Matt skills + PR strategy for a spec or ticket (auto-reads the active workstream when omitted) |
 | `/carve-status` | Show pinned spike snapshot, hunk counts, and carve ledger summary |
 
 ### Built-In Interactive Canvases (Copilot App)

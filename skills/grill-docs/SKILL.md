@@ -12,7 +12,7 @@ metadata:
 Load `keel_workstream` via `tool_search_tool`.
 
 - **`auto` mode** (default when invoked with `auto` or from `keel`): execute Steps 1–5 below.
-- **`interactive` mode** (when invoked without `auto` for live Socratic Q&A): run Step 1, then invoke `grilling` and `domain-modeling` together in frontier rounds.
+- **`interactive` mode** (when invoked without `auto` for live Socratic Q&A): run Step 1, then invoke `grilling` and `domain-modeling` together in frontier rounds. After the user confirms shared understanding, record each settled decision and seam in `keel_workstream` via `resolve_decision`.
 
 ## Step 1: Bootstrap Repo Docs
 

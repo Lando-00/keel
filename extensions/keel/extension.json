@@ -12,7 +12,7 @@
     },
     {
       "name": "advise",
-      "description": "Recommend pstack, Matt Pocock, and Keel skills + PR strategy for a spec or ticket: /advise <description>"
+      "description": "Recommend pstack, Matt Pocock, and Keel skills + PR strategy for a spec or ticket: /advise [description] (defaults to active workstream)"
     },
     {
       "name": "carve-status",
@@ -215,16 +215,20 @@
     },
     {
       "name": "keel_advise_skills",
-      "description": "Recommend relevant pstack, Matt Pocock, Porthole, and Keel skills plus PR strategy and Lean Autopilot gates for a spec or ticket description.",
+      "description": "Recommend relevant pstack, Matt Pocock, Porthole, and Keel skills plus PR strategy and Lean Autopilot gates for a spec, ticket, or active workstream.",
       "defer": "auto",
       "exposure": "automatic",
       "idempotent": true,
       "parameters": {
         "type": "object",
         "properties": {
+          "slug": {
+            "type": "string",
+            "description": "Optional workstream slug (defaults to active workstream when description is omitted)."
+          },
           "description": {
             "type": "string",
-            "description": "Summary of the feature, spec, bug, or ticket."
+            "description": "Optional summary of the feature, spec, bug, or ticket (defaults to active workstream when omitted)."
           },
           "signals": {
             "type": "array",
@@ -257,8 +261,7 @@
             "enum": ["text", "json"],
             "description": "Output format (default 'json')."
           }
-        },
-        "required": ["description"]
+        }
       }
     },
     {

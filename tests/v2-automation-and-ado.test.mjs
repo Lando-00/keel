@@ -12,10 +12,14 @@ import {
     buildHandoffPacket,
     computeWorkstreamFrontier,
     openWorkstream,
+    recordDecision,
+    recordFact,
     recordLearnSession,
+    recordQuestion,
     setPrStrategy,
     updateSliceStatus,
 } from "../extensions/keel/lib/store.mjs";
+import { dispatchAdviseTool } from "../extensions/keel/lib/tools.mjs";
 
 function git(cwd, args) {
     return execFileSync("git", args, {
@@ -239,4 +243,54 @@ test("canvas state stores persist cleanly by domain key in isolated COPILOT_HOME
     });
     assert.equal(savedLesson.quizzes.length, 1);
     assert.equal(loadLearnState("4821-retry").title, "Retry Queue Architecture");
+});
+
+test("dispatchAdviseTool synthesizes active workstream context when description is omitted", async (t) => {
+    const sandbox = mkdtempSync(join(tmpdir(), "keel-auto-advise-"));
+    t.after(() => rmSync(sandbox, { recursive: true, force: true }));
+
+    const repoDir = join(sandbox, "AuthService");
+    initAdoRepo(repoDir);
+
+    const ws = await openWorkstream({
+        cwd: repoDir,
+        ref: "AB#9102",
+        title: "Refresh session leases",
+    });
+    await recordFact({
+        cwd: repoDir,
+        claim: "OAuth token rotation runs on concurrent worker callbacks",
+        evidence: "src/auth/lease.ts:42",
+    });
+    await recordDecision({
+        cwd: repoDir,
+        topic: "Lease locking",
+        decision: "Use atomic lease mutex per tenant",
+        rationale: "Avoid duplicate OAuth token refresh storms",
+        authority: "human-taste",
+        seam: "TokenLeaseStore.acquire(tenantId)",
+    });
+    await recordQuestion({
+        cwd: repoDir,
+        kind: "product",
+        question: "Should expired leases log out active tabs immediately?",
+    });
+
+    const jsonOut = await dispatchAdviseTool({}, repoDir);
+    const report = JSON.parse(jsonOut);
+    assert.equal(report.workstream, ws.slug);
+    assert.equal(report.detectedSignals.includes("concurrency"), true);
+    assert.equal(report.detectedSignals.includes("security-or-auth"), true);
+    assert.equal(report.detectedSignals.includes("ambiguous-product"), true);
+
+    const textOut = await dispatchAdviseTool({ format: "text" }, repoDir);
+    assert.match(textOut, new RegExp(`\\(workstream: ${ws.slug}, forge: azdo`));
+
+    const emptyRepoDir = join(sandbox, "EmptyService");
+    initAdoRepo(emptyRepoDir);
+
+    await assert.rejects(
+        () => dispatchAdviseTool({}, emptyRepoDir),
+        /No description provided and no active workstream/,
+    );
 });

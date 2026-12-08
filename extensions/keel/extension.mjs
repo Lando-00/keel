@@ -130,12 +130,10 @@ async function handleWtCommand(session, ctx) {
 
 async function handleAdviseCommand(session, ctx) {
     const description = (ctx.args || "").trim();
-    if (!description) {
-        await session.log("keel: usage - /advise <feature, spec, or ticket summary>");
-        return;
-    }
     try {
-        await session.log(await dispatchAdviseTool({ description, format: "text" }));
+        await session.log(
+            await dispatchAdviseTool({ description: description || undefined, format: "text" }),
+        );
     } catch (err) {
         await session.log(`keel advise error: ${err.message}`);
     }

@@ -145,8 +145,11 @@ export function formatDoctorReport(report) {
 }
 
 export function formatAdvisorReport(report) {
+    const headerParts = [];
+    if (report.workstream) headerParts.push(`workstream: ${report.workstream}`);
+    headerParts.push(`forge: ${report.forge} | suggested PR strategy: ${report.suggestedStrategy}`);
     const lines = [
-        `keel skill advisor (forge: ${report.forge} | suggested PR strategy: ${report.suggestedStrategy})`,
+        `keel skill advisor (${headerParts.join(", ")})`,
         `  Signals: ${report.detectedSignals.join(", ")}`,
         `  Forge note: ${report.forgeNotes}`,
     ];

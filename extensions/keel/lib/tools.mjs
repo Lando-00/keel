@@ -170,14 +170,61 @@ export async function dispatchWorkstreamTool(args = {}, cwd = process.cwd()) {
     }
 }
 
+function synthesizeAdviseTextFromWorkstream(ws) {
+    const lines = [ws.title];
+    for (const fact of ws.empiricalFacts || []) lines.push(fact.claim);
+    for (const dec of ws.decisions || []) {
+        lines.push(`${dec.topic}: ${dec.decision}. ${dec.rationale}`);
+    }
+    for (const seam of ws.agreedSeams || []) lines.push(seam);
+    for (const q of ws.openQuestions || []) {
+        if (q.status === "open") lines.push(q.question);
+    }
+    return lines.filter(Boolean).join("\n");
+}
+
+async function resolveAdviseSource(args = {}, cwd = process.cwd()) {
+    const explicitDescription = typeof args.description === "string" ? args.description.trim() : "";
+    const ws = args.slug || !explicitDescription ? await getWorkstream({ cwd, slug: args.slug }) : null;
+
+    if (!explicitDescription && !ws) {
+        throw new Error(
+            "No description provided and no active workstream found. Pass a description or open a workstream first.",
+        );
+    }
+
+    const description = [explicitDescription, ws ? synthesizeAdviseTextFromWorkstream(ws) : ""]
+        .filter(Boolean)
+        .join("\n");
+    const signals = Array.isArray(args.signals) ? [...args.signals] : [];
+    const hasOpenProductQuestion = (ws?.openQuestions || []).some(
+        (q) => q.status === "open" && q.kind === "product",
+    );
+    if (hasOpenProductQuestion && !signals.includes("ambiguous-product")) {
+        signals.push("ambiguous-product");
+    }
+
+    return {
+        description,
+        signals,
+        workstream: ws?.slug,
+    };
+}
+
 export async function dispatchAdviseTool(args = {}, cwd = process.cwd()) {
-    const forgeInfo = await detectForge(cwd);
-    const report = adviseSkills({
-        description: args.description || "",
-        signals: args.signals || [],
+    const [forgeInfo, source] = await Promise.all([
+        detectForge(cwd),
+        resolveAdviseSource(args, cwd),
+    ]);
+    const baseReport = adviseSkills({
+        description: source.description,
+        signals: source.signals,
         forge: forgeInfo.forge,
         stage: args.stage || "both",
     });
+    const report = source.workstream
+        ? { workstream: source.workstream, ...baseReport }
+        : baseReport;
     return args.format === "text" ? formatAdvisorReport(report) : JSON.stringify(report, null, 2);
 }
 

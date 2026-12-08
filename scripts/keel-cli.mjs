@@ -55,15 +55,20 @@ try {
     } else if (domain === "worktree" || domain === "wt") {
         output = await dispatchWorktreeTool(payload, cwd);
     } else if (domain === "advise") {
+        const cliDescription = positionals.slice(1).join(" ").trim();
         output = await dispatchAdviseTool(
-            { description: positionals.slice(1).join(" ") || payload.description || "", format: "text", ...payload },
+            {
+                format: "text",
+                ...payload,
+                description: cliDescription || payload.description || undefined,
+            },
             cwd,
         );
     } else if (domain === "carve") {
         output = await dispatchCarveTool(payload, cwd);
     } else {
         throw new Error(
-            `Unknown command '${domain}'. Expected: doctor | workstream | worktree | carve.`,
+            `Unknown command '${domain}'. Expected: doctor | workstream | worktree | advise | carve.`,
         );
     }
     process.stdout.write(`${output}\n`);
