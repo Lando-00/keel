@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
-import { normalize } from "node:path";
+import { existsSync, realpathSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, normalize, resolve } from "node:path";
 
 const WINDOWS_RESERVED_NAMES = new Set([
     "CON",
@@ -44,10 +45,35 @@ export function toToolPath(rawPath) {
     return normalize(value);
 }
 
-/** Canonicalizes path separators and drive-letter casing for path comparisons. */
+/** Canonicalizes separators, casing, and real filesystem ancestors for path comparisons. */
 export function canonicalComparePath(rawPath) {
-    const cleaned = toToolPath(rawPath).replace(/\//g, "\\").replace(/\\+$/, "");
-    return process.platform === "win32" ? cleaned.toLowerCase() : cleaned;
+    const raw = String(rawPath || "");
+    if (!raw) return "";
+    const cleaned = toToolPath(raw);
+    let resolved = cleaned;
+    if (isAbsolute(cleaned) || existsSync(cleaned)) {
+        let cur = resolve(cleaned);
+        const tail = [];
+        while (!existsSync(cur)) {
+            const parent = dirname(cur);
+            if (parent === cur) break;
+            tail.push(basename(cur));
+            cur = parent;
+        }
+        if (existsSync(cur)) {
+            try {
+                cur = toToolPath(realpathSync.native(cur));
+            } catch {}
+        }
+        if (tail.length > 0) {
+            tail.reverse();
+            resolved = join(cur, ...tail);
+        } else {
+            resolved = cur;
+        }
+    }
+    const normalized = resolved.replace(/\//g, "\\").replace(/\\+$/, "");
+    return process.platform === "win32" ? normalized.toLowerCase() : normalized;
 }
 
 export function isValidGitOid(value) {

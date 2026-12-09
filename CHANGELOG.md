@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.3
+
+- Resolve existing path ancestors with `realpathSync.native` in `canonicalComparePath` so Windows 8.3 short paths, junctions, and symlinks match.
+- Add a regression test for `canonicalComparePath` on directory junctions and symlinks when child directories do not exist yet.
+
 ## 0.2.2
 
 - Read active workstream context automatically in `keel_advise_skills` and `/advise` when `description` is omitted.

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -46,6 +46,27 @@ test("toToolPath strips short Windows extended-length prefixes safely", () => {
     const converted = toToolPath("\\\\?\\C:\\Projects\\SampleApp");
     assert.equal(converted.startsWith("\\\\?\\"), false);
     assert.match(converted, /^C:\\Projects\\SampleApp$/i);
+});
+
+test("canonicalComparePath resolves junctions and symlinks even for non-existent child segments", (t) => {
+    const sandbox = mkdtempSync(join(tmpdir(), "keel-canon-"));
+    t.after(() => rmSync(sandbox, { recursive: true, force: true }));
+
+    const realDir = join(sandbox, "real-root");
+    const linkDir = join(sandbox, "linked-root");
+    mkdirSync(realDir, { recursive: true });
+    symlinkSync(realDir, linkDir, process.platform === "win32" ? "junction" : "dir");
+
+    assert.equal(canonicalComparePath(linkDir), canonicalComparePath(realDir));
+    assert.equal(
+        canonicalComparePath(join(linkDir, "future-child")),
+        canonicalComparePath(join(realDir, "future-child")),
+    );
+    assert.equal(
+        canonicalComparePath(join(linkDir, "nested", "future-child")),
+        canonicalComparePath(join(realDir, "nested", "future-child")),
+    );
+    assert.equal(canonicalComparePath(""), "");
 });
 
 test("sibling worktree creation anchors to main repo even when called from inside a linked worktree", async (t) => {
