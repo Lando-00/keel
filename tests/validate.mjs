@@ -381,6 +381,42 @@ check("no machine-specific personal paths leak into repository files", () => {
     return `${allFiles.length} files clean for public GitHub repo`;
 });
 
+check("CI and release workflows gate validation and tests", () => {
+    const ciRel = ".github/workflows/ci.yml";
+    const releaseRel = ".github/workflows/release.yml";
+    const ciPath = join(ROOT, ciRel);
+    const releasePath = join(ROOT, releaseRel);
+    if (!existsSync(ciPath)) throw new Error(`${ciRel} is missing`);
+    if (!existsSync(releasePath)) throw new Error(`${releaseRel} is missing`);
+
+    const ciText = readFileSync(ciPath, "utf8");
+    for (const token of [
+        "windows-latest",
+        "ubuntu-latest",
+        "node tests/validate.mjs",
+        "node --test tests/*.test.mjs",
+    ]) {
+        if (!ciText.includes(token)) {
+            throw new Error(`${ciRel} missing '${token}'`);
+        }
+    }
+
+    const releaseText = readFileSync(releasePath, "utf8");
+    const valIdx = releaseText.indexOf("node tests/validate.mjs");
+    const testIdx = releaseText.indexOf("node --test tests/*.test.mjs");
+    const publishIdx = releaseText.indexOf("softprops/action-gh-release");
+    if (valIdx === -1) throw new Error(`${releaseRel} missing 'node tests/validate.mjs'`);
+    if (testIdx === -1) throw new Error(`${releaseRel} missing 'node --test tests/*.test.mjs'`);
+    if (publishIdx === -1) throw new Error(`${releaseRel} missing 'softprops/action-gh-release'`);
+    if (valIdx >= publishIdx || testIdx >= publishIdx) {
+        throw new Error(
+            `${releaseRel} must run validate.mjs and unit tests before softprops/action-gh-release`,
+        );
+    }
+
+    return "ci.yml (windows + ubuntu) + release.yml gated";
+});
+
 for (const line of checks) console.log(line);
 if (failures.length > 0) {
     console.error(`\n${failures.length} check(s) failed.`);

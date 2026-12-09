@@ -1,0 +1,43 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Validate manifests and invariants
+        run: node tests/validate.mjs
+      - name: Run unit tests
+        run: node --test tests/*.test.mjs
+      - name: Verify tag matches plugin.json version
+        run: |
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          PLUGIN_VERSION="$(node --input-type=module -e "import { readFileSync } from 'node:fs'; console.log(JSON.parse(readFileSync('plugin.json', 'utf8')).version);")"
+          if [ "$TAG_VERSION" != "$PLUGIN_VERSION" ]; then
+            echo "Tag version ($TAG_VERSION) does not match plugin.json ($PLUGIN_VERSION)" >&2
+            exit 1
+          fi
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          body: |
+            ## Install
+
+            ```shell
+            copilot plugin marketplace add Lando-00/keel
+            copilot plugin install keel@keel-marketplace
+            ```
+
+            Run `/workitem doctor` after installation to check the local setup.

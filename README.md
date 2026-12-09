@@ -1,5 +1,8 @@
 # keel
 
+[![CI](https://github.com/Lando-00/keel/actions/workflows/ci.yml/badge.svg)](https://github.com/Lando-00/keel/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/Lando-00/keel)](https://github.com/Lando-00/keel/releases)
+
 Automated 10x engineering workflow plugin for **GitHub Copilot CLI** and **GitHub Copilot App**, built to work seamlessly across **GitHub** and **Azure DevOps** (`az boards` / `az repos`) while orchestrating:
 
 - **`mattpocock-skills@mattpocock`** (`grilling`, `domain-modeling`, `GLOSSARY.md` & ADRs, `research`, `prototype`, `codebase-design`, `mattpocock-skills:tdd`, `mattpocock-skills:teach`, `code-review`, `pr`, `/wayfinder`, `/retro`)
