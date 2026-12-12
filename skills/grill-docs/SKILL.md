@@ -1,10 +1,10 @@
 ---
 name: grill-docs
-description: Grill a plan or feature while maintaining GLOSSARY.md and ADRs; supports `auto` frontier-panel resolution before a final human taste gate.
+description: "Grill a plan or feature while maintaining GLOSSARY.md and ADRs; supports `auto` frontier-panel resolution before a final human taste gate."
 user-invocable: true
 metadata:
   author: Lando-00
-  version: 0.2.1
+  version: 0.2.4
 ---
 
 # Grill Docs

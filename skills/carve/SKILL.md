@@ -1,10 +1,10 @@
 ---
 name: carve
-description: Split a prototype PR, spike branch, or oversized diff into 100%-accounted stacked or parallel PRs across GitHub and Azure DevOps.
+description: "Split a prototype PR, spike branch, or oversized diff into 100%-accounted stacked or parallel PRs across GitHub and Azure DevOps."
 user-invocable: true
 metadata:
   author: Lando-00
-  version: 0.2.1
+  version: 0.2.4
 ---
 
 # Carve

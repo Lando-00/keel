@@ -7,10 +7,10 @@ import manifest from "./extension.json" with { type: "json" };
 import { bindKeelCanvases } from "./lib/canvases.mjs";
 import {
     createKeelTools,
-    dispatchAdviseTool,
     dispatchCarveTool,
     dispatchWorkstreamTool,
     dispatchWorktreeTool,
+    runAdviseCommand,
 } from "./lib/tools.mjs";
 
 async function handleWorkitemCommand(session, ctx) {
@@ -129,13 +129,10 @@ async function handleWtCommand(session, ctx) {
 }
 
 async function handleAdviseCommand(session, ctx) {
-    const description = (ctx.args || "").trim();
     try {
-        await session.log(
-            await dispatchAdviseTool({ description: description || undefined, format: "text" }),
-        );
+        await runAdviseCommand(session, ctx.args);
     } catch (err) {
-        await session.log(`keel advise error: ${err.message}`);
+        await session.log(`keel advise error: ${err.message}`, { level: "error" });
     }
 }
 
@@ -153,6 +150,7 @@ const commandHandlers = {
     workitem: (ctx) => handleWorkitemCommand(session, ctx),
     wt: (ctx) => handleWtCommand(session, ctx),
     advise: (ctx) => handleAdviseCommand(session, ctx),
+    advice: (ctx) => handleAdviseCommand(session, ctx),
     "carve-status": (ctx) => handleCarveStatusCommand(session, ctx),
 };
 

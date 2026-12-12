@@ -230,13 +230,13 @@ export const NODES = [
         col: 2,
         row: 0.45,
         plugin: "keel",
-        invocation: "`keel_advise_skills` tool + `/advise` TUI command",
-        command: "/advise <spec summary>   |   keel_advise_skills(...)",
+        invocation: "`keel_advise_skills` tool + `/advise` / `/advice` command",
+        command: "/advise [--print] [summary]  |  /advice [--print] [summary]",
         title: "pstack & Matt Skill Advisor",
         short: "Selects exact pstack/Matt skills + Lean Autopilot contracts per ticket",
         whatItDoes:
             "Analyzes spec/ticket signals (concurrency, auth, schema, UI, perf, wide-refactor, ADO vs GitHub) and stamps exact `pstack` & Matt skills onto both Spec Creation and each Ticket's child-session kickoff!",
-        whenToUse: "Automatically called during `/keel` spec & ticket generation, or anytime via `/advise`.",
+        whenToUse: "Automatically called during `/keel` spec & ticket generation, or anytime via `/advise` or `/advice`.",
         whenToSkip: "Never skip when generating multi-ticket specs.",
         artifacts: ["Per-slice `recommendedSkills[]`, `exitPredicate`, `ownedGlobs[]`, `maxFixRounds: 2`"],
         gotchas:

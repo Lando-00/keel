@@ -12,7 +12,11 @@
     },
     {
       "name": "advise",
-      "description": "Recommend pstack, Matt Pocock, and Keel skills + PR strategy for a spec or ticket: /advise [description] (defaults to active workstream)"
+      "description": "Run Stage 3 skill and PR-strategy advisor in chat (pass --print for 0-token log): /advise [--print] [summary]"
+    },
+    {
+      "name": "advice",
+      "description": "Alias for /advise. Run Stage 3 skill and PR-strategy advisor in chat: /advice [--print] [summary]"
     },
     {
       "name": "carve-status",

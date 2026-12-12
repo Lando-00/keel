@@ -46,14 +46,14 @@ copilot plugin install porthole@porthole-marketplace
 | **`/teach-me [topic]`** | Companion codebase teacher (auto-loaded in the parallel `Learn` child session): combines `pstack:teach` (`how`+`why`), Matt's active-recall retrieval quizzes, the interactive **`keel-learn` Canvas**, and Porthole VS Code tours. |
 | **`/carve <pr \| branch>`** | Splits a **Big Prototype / Spike PR or branch** (GitHub or ADO) into 2–5 clean PRs with a 100%-accounted hunk ledger (`slice`, `rewrite`, `drop`), per-slice Autopilot child sessions, and a `stack-top` drift audit. |
 
-### Zero-Token CLI Slash Commands
+### Slash Commands (Copilot App + Copilot CLI)
 
 | Command | Purpose |
 | --- | --- |
-| `/workitem` | Inspect/manage workstreams: `status`, `list`, `open <ref>`, `use <slug>`, `frontier`, `packet [teach\|ticket <id>\|spike]`, `init-ado`, `doctor` |
-| `/wt` | Manage sibling worktrees strictly under `<repo>.worktrees\<slug>`: `list`, `audit`, `ensure <slug> [baseRef]`, `rm <slug> [--force]` |
-| `/advise [summary]` | Deterministically recommend `pstack` & Matt skills + PR strategy for a spec or ticket (auto-reads the active workstream when omitted) |
-| `/carve-status` | Show pinned spike snapshot, hunk counts, and carve ledger summary |
+| `/workitem` | Inspect or manage workstreams (0 tokens): `status`, `list`, `open <ref>`, `use <slug>`, `frontier`, `packet [teach\|ticket <id>\|spike]`, `init-ado`, `doctor` |
+| `/wt` | Manage sibling worktrees strictly under `<repo>.worktrees\<slug>` (0 tokens): `list`, `audit`, `ensure <slug> [baseRef]`, `rm <slug> [--force]` |
+| `/advise [--print] [summary]`, `/advice [--print] [summary]` | Run Stage 3 `pstack` and `mattpocock-skills` skill plus PR-strategy advisor in chat (syncs conversation context when no workstream exists yet; pass `--print` for a 0-token log) |
+| `/carve-status` | Show pinned spike snapshot, hunk counts, and carve ledger summary (0 tokens) |
 
 ### Built-In Interactive Canvases (Copilot App)
 

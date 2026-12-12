@@ -1,10 +1,10 @@
 ---
 name: keel
-description: Orchestrate end-to-end engineering work items across GitHub and Azure DevOps: auto-grill, lock ticket graphs, and launch parallel Teach plus Autopilot sessions.
+description: "Orchestrate end-to-end engineering work items across GitHub and Azure DevOps: auto-grill, lock ticket graphs, and launch parallel Teach plus Autopilot sessions."
 user-invocable: true
 metadata:
   author: Lando-00
-  version: 0.2.1
+  version: 0.2.4
 ---
 
 # Keel

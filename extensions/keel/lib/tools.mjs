@@ -228,6 +228,84 @@ export async function dispatchAdviseTool(args = {}, cwd = process.cwd()) {
     return args.format === "text" ? formatAdvisorReport(report) : JSON.stringify(report, null, 2);
 }
 
+function parseAdviseArgs(rawArgs = "") {
+    const tokens = String(rawArgs || "")
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean);
+    let printOnly = false;
+    const kept = [];
+    for (const token of tokens) {
+        if (token === "--print" || token === "-p") {
+            printOnly = true;
+        } else {
+            kept.push(token);
+        }
+    }
+    return {
+        printOnly,
+        cleanedDescription: kept.join(" ").trim(),
+    };
+}
+
+export async function runAdviseCommand(session, rawArgs = "", cwd = process.cwd()) {
+    const { printOnly, cleanedDescription } = parseAdviseArgs(rawArgs);
+    if (printOnly) {
+        const text = await dispatchAdviseTool(
+            { description: cleanedDescription || undefined, format: "text" },
+            cwd,
+        );
+        await session.log(text);
+        return { mode: "print", text };
+    }
+
+    let precomputed = null;
+    try {
+        precomputed = await dispatchAdviseTool(
+            { description: cleanedDescription || undefined, format: "text" },
+            cwd,
+        );
+    } catch (err) {
+        if (
+            !String(err?.message || "").includes(
+                "No description provided and no active workstream found",
+            )
+        ) {
+            throw err;
+        }
+    }
+
+    await session.log("keel: running Stage 3 skill and PR-strategy advisor...", {
+        ephemeral: true,
+    });
+
+    const prompt = precomputed
+        ? [
+              "Run Keel Stage 3 skill and PR-strategy advisor for this conversation.",
+              "",
+              "Precomputed advisor baseline:",
+              "```text",
+              precomputed,
+              "```",
+              "",
+              "1. Load `keel_workstream` and `keel_advise_skills` via `tool_search_tool` when needed.",
+              "2. Sync any newer empirical facts, settled decisions, or module seams from this conversation into `keel_workstream` (`open`, `add_fact`, `resolve_decision`), and re-run `keel_advise_skills` if new signals apply.",
+              "3. Present the recommended `pstack` and `mattpocock-skills` skills, the selected PR strategy, and the proposed slice count in chat.",
+              "4. Ask whether to lock Stage 3 (`set_strategy`) and launch Stage 4.",
+          ].join("\n")
+        : [
+              "Run Keel Stage 3 skill and PR-strategy advisor from this conversation's context.",
+              "",
+              "1. Load `keel_workstream` and `keel_advise_skills` via `tool_search_tool`.",
+              "2. Open and sync a workstream from this conversation's goal, verified facts, settled decisions, and module seams with `keel_workstream` (`open`, `add_fact`, `resolve_decision`).",
+              "3. Call `keel_advise_skills` on the synced workstream.",
+              "4. Present the Stage 3 `pstack` and `mattpocock-skills` skill recommendations, the PR strategy, and the proposed slice count in chat, then ask whether to lock Stage 3 (`set_strategy`) and launch Stage 4.",
+          ].join("\n");
+
+    await session.send({ prompt });
+    return { mode: "send", precomputed: Boolean(precomputed) };
+}
+
 export async function dispatchWorktreeTool(args = {}, cwd = process.cwd()) {
     const action = args.action || "list";
     switch (action) {

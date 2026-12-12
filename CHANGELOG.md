@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.4
+
+- Add `/advice` as an alias for `/advise` and route both commands through `session.send` so Stage 3 skill and PR-strategy advice appears directly in Copilot App and Copilot CLI chat, including before `.git/keel` has an open workstream.
+- Add `--print` (`-p`) to `/advise` and `/advice` for 0-token deterministic advisor output via `session.log`.
+- Wrap every `skills/*/SKILL.md` frontmatter `description` in double quotes so YAML colons parse cleanly and `/keel` loads reliably.
+- Enforce double-quoted skill descriptions and 1-to-1 `extension.json` command handler bindings in `tests/validate.mjs`.
+
 ## 0.2.3
 
 - Resolve existing path ancestors with `realpathSync.native` in `canonicalComparePath` so Windows 8.3 short paths, junctions, and symlinks match.

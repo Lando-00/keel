@@ -1,10 +1,10 @@
 ---
 name: teach-me
-description: Teach codebase architecture, domain concepts, and active changes visually and interactively. Use for /teach-me or companion learning sessions.
+description: "Teach codebase architecture, domain concepts, and active changes visually and interactively. Use for /teach-me or companion learning sessions."
 user-invocable: true
 metadata:
   author: Lando-00
-  version: 0.2.1
+  version: 0.2.4
 ---
 
 # Teach Me
