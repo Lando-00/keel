@@ -144,23 +144,35 @@ check("extensions/keel/extension.json satisfies dormant activation contract", ()
 check("every skill has valid frontmatter, matching directory name, and <= 32-word pointer", () => {
     const all = loadSkills();
     const counts = [];
+    const errors = [];
     for (const s of all) {
         const declared = /^name:\s*(\S+)\s*$/m.exec(s.front)?.[1];
         if (declared !== s.dir) {
-            throw new Error(`skills/${s.dir}/SKILL.md declares name '${declared}'`);
+            errors.push(`skills/${s.dir}/SKILL.md declares name '${declared}'`);
+            continue;
         }
-        const descMatch = /^description:\s*(.+)$/m.exec(s.front);
-        if (!descMatch || descMatch[1].trim().length < 15) {
-            throw new Error(`skills/${s.dir}/SKILL.md has missing or too-short description`);
+        const descMatch = /^description:\s*("(?:[^"\\]|\\.)*")\s*$/m.exec(s.front);
+        if (!descMatch) {
+            errors.push(
+                `skills/${s.dir}/SKILL.md description must be a valid double-quoted string`,
+            );
+            continue;
         }
-        const wordCount = descMatch[1].trim().split(/\s+/).length;
+        const parsedDesc = JSON.parse(descMatch[1]).trim();
+        if (parsedDesc.length < 15) {
+            errors.push(`skills/${s.dir}/SKILL.md has missing or too-short description`);
+            continue;
+        }
+        const wordCount = parsedDesc.split(/\s+/).length;
         if (wordCount > 32) {
-            throw new Error(
+            errors.push(
                 `skills/${s.dir}/SKILL.md description is ${wordCount} words (keep <= 32 for tight context pointers)`,
             );
+            continue;
         }
         counts.push(`${s.dir}:${wordCount}w`);
     }
+    if (errors.length > 0) throw new Error(errors.join("; "));
     return counts.join(", ");
 });
 
@@ -268,6 +280,24 @@ check("extension command names do not collide with skills, built-ins, or porthol
     const clashes = cmdNames.filter((name) => reserved.has(name));
     if (clashes.length > 0) {
         throw new Error(`Command collision(s): ${clashes.join(", ")}`);
+    }
+    for (const requiredCmd of ["advise", "advice"]) {
+        if (!cmdNames.includes(requiredCmd)) {
+            throw new Error(`extension.json commands missing '${requiredCmd}'`);
+        }
+    }
+    const extSource = readFileSync(join(ROOT, "extensions/keel/extension.mjs"), "utf8");
+    const handlersBlock = /const\s+commandHandlers\s*=\s*\{([\s\S]*?)\};/.exec(extSource)?.[1] || "";
+    const handlerKeys = new Set(
+        [...handlersBlock.matchAll(/^\s*(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_-]+))\s*:/gm)].map(
+            (m) => m[1] || m[2] || m[3],
+        ),
+    );
+    const unboundCmds = cmdNames.filter((name) => !handlerKeys.has(name));
+    if (unboundCmds.length > 0) {
+        throw new Error(
+            `Commands in extension.json missing from commandHandlers in extension.mjs: ${unboundCmds.join(", ")}`,
+        );
     }
     return `commands: ${cmdNames.join(", ")}`;
 });

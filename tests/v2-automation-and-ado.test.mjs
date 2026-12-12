@@ -19,7 +19,7 @@ import {
     setPrStrategy,
     updateSliceStatus,
 } from "../extensions/keel/lib/store.mjs";
-import { dispatchAdviseTool } from "../extensions/keel/lib/tools.mjs";
+import { dispatchAdviseTool, runAdviseCommand } from "../extensions/keel/lib/tools.mjs";
 
 function git(cwd, args) {
     return execFileSync("git", args, {
@@ -293,4 +293,78 @@ test("dispatchAdviseTool synthesizes active workstream context when description 
         () => dispatchAdviseTool({}, emptyRepoDir),
         /No description provided and no active workstream/,
     );
+});
+
+test("runAdviseCommand sends chat prompts with or without a saved workstream and supports --print", async (t) => {
+    const sandbox = mkdtempSync(join(tmpdir(), "keel-run-advise-"));
+    t.after(() => rmSync(sandbox, { recursive: true, force: true }));
+
+    function createFakeSession() {
+        const sent = [];
+        const logs = [];
+        return {
+            sent,
+            logs,
+            async send(payload) {
+                sent.push(payload);
+            },
+            async log(message, options) {
+                logs.push({ message, options });
+            },
+        };
+    }
+
+    const repoDir = join(sandbox, "AuthService");
+    initAdoRepo(repoDir);
+    const ws = await openWorkstream({
+        cwd: repoDir,
+        ref: "AB#9102",
+        title: "Refresh session leases",
+    });
+    await recordFact({
+        cwd: repoDir,
+        claim: "OAuth token rotation runs on concurrent worker callbacks",
+        evidence: "src/auth/lease.ts:42",
+    });
+    await recordDecision({
+        cwd: repoDir,
+        topic: "Lease locking",
+        decision: "Use atomic lease mutex per tenant",
+        rationale: "Avoid duplicate OAuth token refresh storms",
+        authority: "human-taste",
+        seam: "TokenLeaseStore.acquire(tenantId)",
+    });
+
+    const activeSession = createFakeSession();
+    const activeResult = await runAdviseCommand(activeSession, "", repoDir);
+    assert.deepEqual(activeResult, { mode: "send", precomputed: true });
+    assert.equal(activeSession.logs.length, 1);
+    assert.equal(activeSession.logs[0].options?.ephemeral, true);
+    assert.match(activeSession.logs[0].message, /Stage 3/i);
+    assert.equal(activeSession.sent.length, 1);
+    assert.match(activeSession.sent[0].prompt, new RegExp(`workstream: ${ws.slug}`));
+    assert.match(activeSession.sent[0].prompt, /keel_workstream/);
+    assert.match(activeSession.sent[0].prompt, /keel_advise_skills/);
+    assert.match(activeSession.sent[0].prompt, /set_strategy/);
+
+    const emptyRepoDir = join(sandbox, "EmptyService");
+    initAdoRepo(emptyRepoDir);
+
+    const emptySession = createFakeSession();
+    const emptyResult = await runAdviseCommand(emptySession, "", emptyRepoDir);
+    assert.deepEqual(emptyResult, { mode: "send", precomputed: false });
+    assert.equal(emptySession.logs.length, 1);
+    assert.equal(emptySession.logs[0].options?.ephemeral, true);
+    assert.equal(emptySession.sent.length, 1);
+    assert.match(emptySession.sent[0].prompt, /keel_workstream/);
+    assert.match(emptySession.sent[0].prompt, /open/);
+    assert.match(emptySession.sent[0].prompt, /keel_advise_skills/);
+    assert.match(emptySession.sent[0].prompt, /Stage 3/);
+
+    const printSession = createFakeSession();
+    const printResult = await runAdviseCommand(printSession, "--print", repoDir);
+    assert.equal(printResult.mode, "print");
+    assert.equal(printSession.sent.length, 0);
+    assert.equal(printSession.logs.length, 1);
+    assert.match(printSession.logs[0].message, new RegExp(`workstream: ${ws.slug}`));
 });
