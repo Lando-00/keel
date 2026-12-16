@@ -167,9 +167,11 @@ export async function dispatchWorkstreamTool(args = {}, cwd = process.cwd()) {
             });
         }
         case "init_tracker_docs": {
+            const ws = await getWorkstream({ cwd, slug: args.slug });
             const res = await initTrackerAndDomainDocs({
                 cwd,
                 mode: args.trackerMode || "auto",
+                baseBranch: args.baseBranch || ws?.baseBranch,
             });
             return JSON.stringify(res, null, 2);
         }

@@ -174,9 +174,11 @@ export async function resolveExternalWorkItem(ref, cwd = process.cwd()) {
     return null;
 }
 
-export function renderAzdoIssueTrackerDoc({ organization, project } = {}) {
+export function renderAzdoIssueTrackerDoc({ organization, project, baseBranch } = {}) {
     const orgHint = organization ? ` --org "${organization}"` : "";
     const projHint = project ? ` --project "${project}"` : "";
+    const targetBase =
+        typeof baseBranch === "string" && baseBranch.trim() ? baseBranch.trim() : "<base-branch>";
     return `# Issue tracker: Azure DevOps
 
 Issues, specs, and pull requests for this repository live in **Azure DevOps** (Boards + Repos). Use the Azure CLI (\`az\` with the \`azure-devops\` extension) for board and PR operations, or keep granular agent sub-slices in \`.scratch/<feature-slug>/\` linked back to the parent ADO work item via \`AB#<id>\`.
@@ -188,8 +190,8 @@ Issues, specs, and pull requests for this repository live in **Azure DevOps** (B
 - **Update state or description**: \`az boards work-item update --id <id> --state "Active"${orgHint}\`
 - **Parent / Child link**: \`az boards work-item relation add --id <child-id> --relation-type "parent" --target-id <parent-id>${orgHint}\`
 - **Blocking link (Predecessor / Successor)**: \`az boards work-item relation add --id <blocked-id> --relation-type "Predecessor" --target-id <blocker-id>${orgHint}\`. A ticket is unblocked when every Predecessor work item is in \`Closed\` / \`Resolved\` / \`Done\` state.
-- **Create a Pull Request**: \`az repos pr create --title "..." --description "..." --source-branch <branch> --target-branch <base-branch> --work-items <id>${orgHint}${projHint}\`
-- **Stacked PRs on ADO**: Create lower PR targeting \`main\`, then create upper PR with \`--target-branch <lower-branch>\`. Retarget onto \`main\` with \`az repos pr update --id <pr-id> --target-branch main\` after the lower PR merges.
+- **Create a Pull Request**: \`az repos pr create --title "..." --description "..." --source-branch <branch> --target-branch ${targetBase} --work-items <id>${orgHint}${projHint}\`
+- **Stacked PRs on ADO**: Create lower PR targeting \`${targetBase}\`, then create upper PR with \`--target-branch <lower-branch>\`. Retarget onto \`${targetBase}\` with \`az repos pr update --id <pr-id> --target-branch ${targetBase}\` after the lower PR merges.
 
 ## Hybrid Local Slices Option
 
@@ -235,6 +237,23 @@ This repository uses a single-context domain layout:
 Read \`GLOSSARY.md\` before naming types, functions, specs, or tickets, and update it inline when \`domain-modeling\` / \`grill-docs\` resolves a new or overloaded term.
 `;
 
+async function detectDefaultBaseBranch(cwd) {
+    const originHead = await runCommand(
+        "git",
+        ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"],
+        { cwd },
+    );
+    if (originHead.ok && originHead.stdout) {
+        const stripped = originHead.stdout.trim().replace(/^origin\//, "");
+        if (stripped) return stripped;
+    }
+    const current = await runCommand("git", ["rev-parse", "--abbrev-ref", "HEAD"], { cwd });
+    if (current.ok && current.stdout && current.stdout.trim() !== "HEAD") {
+        return current.stdout.trim();
+    }
+    return undefined;
+}
+
 /**
  * Scaffolds `docs/agents/issue-tracker.md`, `docs/agents/domain.md`, and the
  * `## Agent skills` pointer block in `AGENTS.md` or `CLAUDE.md` so both Matt Pocock's
@@ -243,8 +262,13 @@ Read \`GLOSSARY.md\` before naming types, functions, specs, or tickets, and upda
 export async function initTrackerAndDomainDocs({
     cwd = process.cwd(),
     mode = "auto",
+    baseBranch,
 } = {}) {
     const detected = await detectForge(cwd);
+    const resolvedBaseBranch =
+        typeof baseBranch === "string" && baseBranch.trim()
+            ? baseBranch.trim()
+            : await detectDefaultBaseBranch(cwd);
     const chosenMode =
         mode === "auto"
             ? detected.forge === "azdo"
@@ -262,7 +286,7 @@ export async function initTrackerAndDomainDocs({
 
     const trackerContent =
         chosenMode === "azdo"
-            ? renderAzdoIssueTrackerDoc(detected)
+            ? renderAzdoIssueTrackerDoc({ ...detected, baseBranch: resolvedBaseBranch })
             : chosenMode === "github"
               ? renderGithubIssueTrackerDoc()
               : renderLocalIssueTrackerDoc();
