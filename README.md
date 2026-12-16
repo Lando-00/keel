@@ -42,8 +42,8 @@ copilot plugin install porthole@porthole-marketplace
 | Skill | What it does |
 | --- | --- |
 | **`/grill-docs [auto] <goal>`** | Sharpens plans while updating `GLOSSARY.md` & `docs/adr/`. In **`auto` mode** (`/grill-docs auto`), dispatches a multi-vendor **frontier subagent panel** to answer every technical/codebase question autonomously with cited `file:line` proof—surfacing **only** genuine human taste choices at the end! |
-| **`/keel <issue \| AB#id \| goal>`** | End-to-end automated orchestrator: **1. Intake (GitHub `#142` or ADO `AB#1234`) -> 2. Auto-Grill -> 3. Spec + `keel_advise_skills` + Lean-Autopilot Ticket DAG -> 4. Spawns 1 interactive `Learn` child session + 1 `Autopilot` child session per ticket!** |
-| **`/teach-me [topic]`** | Companion codebase teacher (auto-loaded in the parallel `Learn` child session): combines `pstack:teach` (`how`+`why`), Matt's active-recall retrieval quizzes, the interactive **`keel-learn` Canvas**, and Porthole VS Code tours. |
+| **`/keel <issue \| AB#id \| goal>`** | Plan slices, reserve isolated workers, and verify each PR on GitHub or Azure DevOps. |
+| **`/teach-me [topic]`** | Explain code and history on request. Use an interactive Learn session or an inline Teach packet. Canvas and Porthole are optional. |
 | **`/carve <pr \| branch>`** | Splits a **Big Prototype / Spike PR or branch** (GitHub or ADO) into 2–5 clean PRs with a 100%-accounted hunk ledger (`slice`, `rewrite`, `drop`), per-slice Autopilot child sessions, and a `stack-top` drift audit. |
 
 ### Slash Commands (Copilot App + Copilot CLI)
@@ -51,14 +51,34 @@ copilot plugin install porthole@porthole-marketplace
 | Command | Purpose |
 | --- | --- |
 | `/workitem` | Inspect or manage workstreams (0 tokens): `status`, `list`, `open <ref>`, `use <slug>`, `frontier`, `packet [teach\|ticket <id>\|spike]`, `init-ado`, `doctor` |
+| `/workitem reconcile [slug]` | Compare records with live Git and report recovery actions without writing or launching workers. Run before resuming. |
 | `/wt` | Manage sibling worktrees strictly under `<repo>.worktrees\<slug>` (0 tokens): `list`, `audit`, `ensure <slug> [baseRef]`, `rm <slug> [--force]` |
 | `/advise [--print] [summary]`, `/advice [--print] [summary]` | Run Stage 3 `pstack` and `mattpocock-skills` skill plus PR-strategy advisor in chat (syncs conversation context when no workstream exists yet; pass `--print` for a 0-token log) |
 | `/carve-status` | Show pinned spike snapshot, hunk counts, and carve ledger summary (0 tokens) |
 
+### Workflow controls
+
+Choose `quick` for a focused regression, `standard` for normal planning and review, or `full` for extended risk checks. `explore` stops at recorded findings. `learn` adds teaching to standard delivery. Set `learn: true` to add teaching to another profile. The host determines how workers run: App worktree sessions, CLI task workers in sibling worktrees, or manual packets.
+
+Set `maxConcurrentWorkers` (default 2) and each slice's `exclusiveResources` with `keel_workstream` action `set_strategy`. Parallel slices need disjoint explicit file fences including tests. A single unmerged parent must be published and freshly verified. A join waits for every landing commit on the refreshed base.
+
+The CLI and tool share a dispatcher. These commands print the same read-only JSON report:
+
+```powershell
+node scripts/keel-cli.mjs workitem reconcile
+node scripts/keel-cli.mjs workitem --action reconcile
+```
+
+Pass structured fields with `--json`. To apply reviewed session attachments or verdict demotions, supply `apply: true` and `expectedRevisions`. Keep uncertain claims until you have evidence. Use `release` only for a confirmed failed launch or stopped worker.
+
+`frontier` suggests candidates. Call `claim` with the slice, attempt ID and current revision. Launch only on `acquired: true`. Use `update_slice` with that attempt and the latest revision. Keel audits the committed diff, including both paths of a rename. Record implementation, PR status and verification separately. Changing the target, base SHA or head SHA requires fresh checks.
+
+Delivery requires a currently verified open PR or confirmed merge for every slice. After a parent merges, retarget stacked PRs to the configured `baseBranch` on both forges. See [the execution guide](skills/keel/references/execute-and-ship.md).
+
 ### Built-In Interactive Canvases (Copilot App)
 
-- **`skill-flow-atlas`** (*Skill Flow Atlas*) — Interactive 6-stage workflow diagram, ordered scenario stepper (*Auto-Grill -> Parallel Tickets + Teach*, *Big Prototype PR -> /carve*, *Fast Bug Fix*, *Work Laptop ADO*), 6 PR strategies rubric, and collision index.
-- **`keel-learn`** (*Keel Learning Studio*) — Interactive architecture & data-flow diagram, `GLOSSARY.md` concept cards, and active-recall quiz studio driven live by your parallel `Learn` child session.
+- **`skill-flow-atlas`** shows the v0.3.0 workflow, including claims, recovery, join rules and verification. Step through standard delivery, a spike with optional Learn, a regression or Azure DevOps recovery.
+- **`keel-learn`** shows architecture diagrams, `GLOSSARY.md` concept cards and recall questions when requested.
 
 ---
 

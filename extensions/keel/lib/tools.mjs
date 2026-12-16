@@ -7,22 +7,26 @@ import {
     formatAdvisorReport,
     formatCarveStatus,
     formatDoctorReport,
+    formatReconcileReport,
     formatWorkstreamList,
     formatWorkstreamSummary,
     formatWorktreeList,
 } from "./format.mjs";
 import {
     buildHandoffPacket,
+    claimSlice,
     computeWorkstreamFrontier,
     getWorkstream,
     initTrackerAndDomainDocs,
     listWorkstreams,
     openWorkstream,
+    reconcileWorkstream,
     recordDecision,
     recordFact,
     recordLearnSession,
     recordQuestion,
     recordSpike,
+    releaseSlice,
     setPrStrategy,
     switchWorkstream,
     updateSliceStatus,
@@ -44,7 +48,13 @@ export async function dispatchWorkstreamTool(args = {}, cwd = process.cwd()) {
         }
         case "status": {
             const ws = await getWorkstream({ cwd, slug: args.slug });
-            return formatWorkstreamSummary(ws);
+            if (!ws?.strategy?.slices?.length) return formatWorkstreamSummary(ws);
+            const context = { cwd, slug: ws.slug, externalObservations: args.externalObservations };
+            const [frontier, report] = await Promise.all([
+                computeWorkstreamFrontier(context),
+                reconcileWorkstream(context),
+            ]);
+            return formatWorkstreamSummary(ws, frontier, report);
         }
         case "json": {
             const ws = await getWorkstream({ cwd, slug: args.slug });
@@ -92,20 +102,25 @@ export async function dispatchWorkstreamTool(args = {}, cwd = process.cwd()) {
             return formatWorkstreamSummary(ws);
         }
         case "set_strategy": {
-            const ws = await setPrStrategy({
-                cwd,
-                slug: args.slug,
-                strategy: args.strategy,
-                rationale: args.rationale,
-                estimatedPrs: args.estimatedPrs,
-                spikeHypotheses: args.spikeHypotheses,
-                slices: args.slices,
-            });
+            const ws = await setPrStrategy({ ...args, cwd });
             return formatWorkstreamSummary(ws);
         }
         case "frontier": {
-            const frontier = await computeWorkstreamFrontier({ cwd, slug: args.slug });
+            const frontier = await computeWorkstreamFrontier({ ...args, cwd });
             return JSON.stringify(frontier, null, 2);
+        }
+        case "claim": {
+            const ws = await getWorkstream({ cwd, slug: args.slug });
+            if (ws?.strategy?.profile === "explore") {
+                throw new Error("The explore profile records findings without claiming production slices.");
+            }
+            return JSON.stringify(await claimSlice({ ...args, cwd, slug: ws?.slug ?? args.slug }), null, 2);
+        }
+        case "release":
+            return JSON.stringify(await releaseSlice({ ...args, cwd }), null, 2);
+        case "reconcile": {
+            const report = await reconcileWorkstream({ ...args, cwd });
+            return args.format === "text" ? formatReconcileReport(report) : JSON.stringify(report, null, 2);
         }
         case "record_learn_session": {
             const ws = await recordLearnSession({
@@ -129,26 +144,22 @@ export async function dispatchWorkstreamTool(args = {}, cwd = process.cwd()) {
             });
             return formatWorkstreamSummary(ws);
         }
-        case "update_slice": {
-            const updated = await updateSliceStatus({
-                cwd,
-                slug: args.slug,
-                sliceId: args.sliceId,
-                branch: args.branch,
-                worktreePath: args.worktreePath,
-                childSessionId: args.childSessionId,
-                baseSha: args.baseSha,
-                headSha: args.headSha,
-                prNumber: args.prNumber,
-                prUrl: args.prUrl,
-                state: args.state,
-                checks: args.checks,
-                notes: args.notes,
-            });
-            return JSON.stringify(updated, null, 2);
-        }
+        case "update_slice":
+            return JSON.stringify(await updateSliceStatus({ ...args, cwd }), null, 2);
         case "packet": {
-            return await buildHandoffPacket({
+            if (args.packetTarget === "teach") {
+                const ws = await getWorkstream({ cwd, slug: args.slug });
+                if (!ws) throw new Error("Open a workstream before requesting a Teach packet.");
+                return [
+                    "Use `teach-me` to explain this workstream in an interactive child session when available, otherwise inline.",
+                    "Keep the checkout read-only. Trace the code and history with `pstack:teach` if available.",
+                    "Present a diagram, glossary and recall questions in chat. The `keel-learn` canvas and Porthole are optional.",
+                    "",
+                    formatWorkstreamSummary(ws),
+                    synthesizeAdviseTextFromWorkstream(ws),
+                ].join("\n");
+            }
+            return buildHandoffPacket({
                 cwd,
                 slug: args.slug,
                 target: args.packetTarget || "overview",
@@ -208,6 +219,8 @@ async function resolveAdviseSource(args = {}, cwd = process.cwd()) {
         description,
         signals,
         workstream: ws?.slug,
+        profile: args.profile ?? ws?.strategy?.profile,
+        learn: args.learn ?? ws?.strategy?.learn,
     };
 }
 
@@ -221,6 +234,9 @@ export async function dispatchAdviseTool(args = {}, cwd = process.cwd()) {
         signals: source.signals,
         forge: forgeInfo.forge,
         stage: args.stage || "both",
+        profile: source.profile,
+        learn: source.learn,
+        capabilities: args.capabilities,
     });
     const report = source.workstream
         ? { workstream: source.workstream, ...baseReport }

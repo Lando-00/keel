@@ -1,4 +1,6 @@
-export function formatWorkstreamSummary(ws) {
+import { resolveProfile } from "./profiles.mjs";
+
+export function formatWorkstreamSummary(ws, frontier, report) {
     if (!ws) {
         return "keel: no active workstream. Start one with `/keel <issue-or-goal>` or `/workitem open <title>`.";
     }
@@ -9,10 +11,12 @@ export function formatWorkstreamSummary(ws) {
         (q) => q.status === "open" && q.kind === "product",
     );
 
+    const { profile, learn } = resolveProfile(ws.strategy ?? {});
     const lines = [
         `keel: ${ws.slug} — "${ws.title}"`,
         `  Stage:    ${ws.stage} (forge: ${ws.forge || "local"}, base: ${ws.baseBranch || "main"})`,
         `  Strategy: ${ws.strategy?.selected ? `${ws.strategy.selected} (${ws.strategy.estimatedPrs || "?"} PRs)` : "(not chosen yet)"}`,
+        `  Profile:  ${profile} | Learn: ${learn ? "on" : "off"} | Worker cap: ${ws.strategy?.maxConcurrentWorkers ?? 2}`,
         `  Ledger:   ${ws.empiricalFacts?.length || 0} fact(s), ${ws.decisions?.length || 0} decision(s), ${openProduct.length} open product question(s), ${openEmpirical.length} open empirical question(s)`,
     ];
     if (ws.learnSessionId) {
@@ -33,18 +37,35 @@ export function formatWorkstreamSummary(ws) {
     }
 
     if (ws.strategy?.slices?.length) {
+        const waiting = new Map(
+            [...(frontier?.blocked ?? []), ...(frontier?.waitingVerification ?? [])]
+                .map(item => [item.sliceId, item]),
+        );
         lines.push("  Slices:");
         for (const s of ws.strategy.slices) {
             const rec = ws.sliceRecords?.[s.sliceId];
-            const state = rec?.state || "planned";
-            const stale = rec?.checks?.staleAfterRebase ? " [CHECKS STALE AFTER REBASE]" : "";
+            const item = waiting.get(s.sliceId);
+            const reason = item?.reason ?? (rec?.checks?.staleAfterRebase ? "stale" : null);
+            const state = reason ? `waiting: ${reason}` : rec?.state || "planned";
+            const parents = item?.waitingOn?.length ? ` (needs ${item.waitingOn.join(", ")})` : "";
             const pr = rec?.prUrl || (rec?.prNumber ? `PR #${rec.prNumber}` : "");
             lines.push(
-                `    [${state}] ${s.sliceId}: ${s.title}${pr ? ` (${pr})` : ""}${stale}`,
+                `    [${state}] ${s.sliceId}: ${s.title}${pr ? ` (${pr})` : ""}${parents}`,
             );
         }
     }
+    if (report?.findings.length) lines.push(formatReconcileReport(report));
 
+    return lines.join("\n");
+}
+
+export function formatReconcileReport({ workstream, findings, applied, skipped }) {
+    const mode = applied ? `${applied.length} applied, ${skipped.length} skipped` : "report only";
+    const lines = [`keel reconcile: ${workstream} (${mode})`];
+    if (!findings.length) lines.push("  No findings.");
+    for (const finding of findings) {
+        lines.push(`  ${finding.sliceId ?? finding.observed.path} [${finding.code}] ${finding.nextAction}`);
+    }
     return lines.join("\n");
 }
 
@@ -150,9 +171,13 @@ export function formatAdvisorReport(report) {
     headerParts.push(`forge: ${report.forge} | suggested PR strategy: ${report.suggestedStrategy}`);
     const lines = [
         `keel skill advisor (${headerParts.join(", ")})`,
+        `  Profile: ${report.profile} | Workers: ${report.workerMode} | Learn: ${report.teachMode}`,
+        `  Gates: ${report.gates.join(", ")}`,
         `  Signals: ${report.detectedSignals.join(", ")}`,
         `  Forge note: ${report.forgeNotes}`,
     ];
+    if (report.unavailable.length) lines.push(`  Unavailable: ${report.unavailable.join(", ")}`);
+    for (const step of report.leanAutopilotChecklist) lines.push(`  - ${step}`);
     if (report.specPhase?.length) {
         lines.push("  Spec-Creation Skills:");
         for (const item of report.specPhase) {

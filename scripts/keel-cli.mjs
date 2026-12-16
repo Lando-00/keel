@@ -16,7 +16,7 @@ const { values, positionals } = parseArgs({
     options: {
         cwd: { type: "string" },
         json: { type: "string" },
-        action: { type: "string" },
+        action: { type: "string", multiple: true },
         slug: { type: "string" },
         ref: { type: "string" },
         title: { type: "string" },
@@ -34,7 +34,6 @@ const domain = positionals[0] || "doctor";
 const cwd = values.cwd || process.cwd();
 const payload = values.json ? JSON.parse(values.json) : {};
 
-if (values.action) payload.action = values.action;
 if (values.slug) payload.slug = values.slug;
 if (values.ref) payload.ref = values.ref;
 if (values.title) payload.title = values.title;
@@ -48,9 +47,21 @@ if (values.force) payload.force = true;
 
 try {
     let output;
+    const workitem = domain === "workstream" || domain === "workitem";
+    const actions = new Set(values.action);
+    if (payload.action !== undefined) actions.add(payload.action);
+    if (workitem && positionals[1]) actions.add(positionals[1]);
+    if (actions.size > 1) throw new Error("Conflicting actions in arguments or JSON.");
+    if (actions.size) payload.action = [...actions][0];
+    if (workitem && positionals[2]) {
+        if (positionals.length > 3 || (payload.slug && payload.slug !== positionals[2])) {
+            throw new Error("Expected workitem <action> [slug] with one workstream slug.");
+        }
+        payload.slug = positionals[2];
+    }
     if (domain === "doctor") {
         output = await dispatchWorkstreamTool({ action: "doctor" }, cwd);
-    } else if (domain === "workstream" || domain === "workitem") {
+    } else if (workitem) {
         output = await dispatchWorkstreamTool(payload, cwd);
     } else if (domain === "worktree" || domain === "wt") {
         output = await dispatchWorktreeTool(payload, cwd);

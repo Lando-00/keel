@@ -1,3 +1,5 @@
+import { resolveProfile } from "./profiles.mjs";
+
 export const SIGNAL_DEFINITIONS = {
     "ambiguous-product": "Requirements, UX, edge cases, or domain terms have unsettled choices",
     "unfamiliar-codebase": "Subsystem architecture or historical rationale is not yet grounded",
@@ -42,19 +44,16 @@ export function inferSignalsFromText(text = "", explicitSignals = []) {
     return [...active];
 }
 
-/**
- * Deterministic Skill & Lean-Autopilot Advisor (`keel_advise_skills`).
- *
- * Maps a feature/spec/ticket description + signals + forge (`github` | `azdo` | `local`)
- * to the exact `pstack`, `mattpocock-skills`, `porthole`, and Copilot App skills
- * to run during Spec Creation vs. Ticket Execution—without mandatory swarm bloat.
- */
 export function adviseSkills({
     description = "",
     signals = [],
     forge = "github",
-    stage = "both", // "spec" | "ticket" | "both"
+    stage = "both",
+    profile,
+    learn,
+    capabilities = {},
 } = {}) {
+    const policy = resolveProfile({ profile, learn, capabilities });
     const detectedSignals = inferSignalsFromText(description, signals);
     const has = (s) => detectedSignals.includes(s);
 
@@ -62,13 +61,14 @@ export function adviseSkills({
     const ticketPhase = [];
     const optInHeavyGates = [];
 
-    // --- Spec-Creation Recommendations ---
-    specPhase.push({
-        skill: "how + why",
-        source: "pstack",
-        invocation: "model (`skill` tool)",
-        why: "Ground runtime architecture (`how`) and git commit/PR rationale (`why`) before locking module seams.",
-    });
+    if (policy.profile !== "quick" || has("unfamiliar-codebase")) {
+        specPhase.push({
+            skill: "how + why",
+            source: "pstack",
+            invocation: "model (`skill` tool)",
+            why: "Trace the runtime path and the history behind it before choosing module boundaries.",
+        });
+    }
 
     if (has("schema-or-api") || has("wide-refactor") || has("security-or-auth")) {
         specPhase.push({
@@ -88,7 +88,7 @@ export function adviseSkills({
         });
     }
 
-    if (has("ambiguous-product") || !has("bug")) {
+    if (has("ambiguous-product") || (!has("bug") && policy.profile !== "quick")) {
         specPhase.push({
             skill: "grill-docs (auto or interactive)",
             source: "keel + mattpocock-skills",
@@ -124,7 +124,6 @@ export function adviseSkills({
         });
     }
 
-    // --- Ticket-Execution Recommendations (Stamped into Child Session Kickoffs) ---
     if (has("bug")) {
         ticketPhase.push({
             skill: "diagnosing-bugs -> pstack:tdd",
@@ -171,7 +170,6 @@ export function adviseSkills({
         why: "Write a crisp PR body with visual diff/flow sketch, before/after proof, and one-way/two-way door blast radius.",
     });
 
-    // --- Opt-In Heavy Gates (Lean Autopilot keeps these selective, never blanket!) ---
     if (has("security-or-auth") || has("concurrency")) {
         optInHeavyGates.push({
             skill: "thermos",
@@ -188,38 +186,51 @@ export function adviseSkills({
     }
     if (has("ui")) {
         optInHeavyGates.push({
-            skill: "browser canvas / UI verification (optional swarm)",
+            skill: capabilities.canvases ? "browser canvas" : "UI verification",
             when: "Interactive UI surface changed",
-            why: "Drive the live rendered UI in Browser Canvas or Playwright rather than trusting unit tests alone.",
+            why: "Drive the rendered interface with an available browser or automation tool.",
         });
     }
 
-    // Suggest PR strategy based on signals
     let suggestedStrategy = "tracer-slices";
     if (has("prototype-spike")) suggestedStrategy = "spike-then-carve";
     else if (has("wide-refactor")) suggestedStrategy = "expand-migrate-contract";
     else if (has("bug") && !has("architecture-boundary")) suggestedStrategy = "single-surgical";
 
-    const forgeNotes =
-        forge === "azdo"
-            ? "Azure DevOps detected: use `az boards` / `az repos pr` (or local `.scratch/` sub-slices). Skip GitHub-only `babysit`, `fix-ci`, and App `pr-stack` REST calls; stack branches via `create_session(base_branch)` + `az repos pr create --target-branch`."
-            : "GitHub detected: use Copilot App `create_session` per ticket, `pr-stack` for dependent stacks, and `gh` CLI.";
+    const forgeNotes = {
+        azdo: "Azure DevOps detected: use `az boards` and `az repos pr`. Retarget stacked PRs to the configured base after the parent merges.",
+        github: "GitHub detected: use `gh`. Retarget stacked PRs to the configured base after the parent merges.",
+        local: "Local repository. Confirm the forge before publishing.",
+    }[forge];
 
-    const leanAutopilotChecklist = [
-        "Checkable exitPredicate on every ticket (exact test/build/probe command, never vague prose).",
-        "Disjoint ownedGlobs per parallel ticket so concurrent child sessions never edit the same file.",
-        "2-fix-forward retry ceiling per ticket before reporting a concrete blocker to the coordinator.",
-        "Spawn 1 interactive `Learn: <Title>` child session (`teach-me` + `keel-learn` canvas + `porthole`) alongside the `autopilot` ticket sessions.",
+    const explore = policy.profile === "explore";
+    const leanAutopilotChecklist = explore ? ["Record findings without dispatching production workers."] : [
+        "Declare disjoint parallel file fences including tests and a checkable exit command.",
+        "Reconcile before resuming. Launch only on a newly acquired claim.",
+        "Audit the committed diff and verify tests and review against the current target, base and head SHAs.",
+        "Report blocked checks rather than skipping unavailable verification.",
     ];
+    if (policy.learn) {
+        leanAutopilotChecklist.push(policy.teachMode === "interactive-session"
+            ? "Start an interactive Learn child session."
+            : "Use the Teach packet inline.");
+        if (capabilities.porthole) leanAutopilotChecklist.push("Offer a Porthole walkthrough.");
+    }
+    const companions = capabilities.companionSkills !== false;
+    const tickets = stage !== "spec" && !explore;
+    if (policy.profile === "full" && tickets) {
+        leanAutopilotChecklist.push("Review the detected risks and run applicable extended checks.");
+    }
 
     return {
+        ...policy,
         detectedSignals,
-        suggestedStrategy,
+        suggestedStrategy: explore ? "findings only" : suggestedStrategy,
         forge,
         forgeNotes,
-        specPhase: stage === "ticket" ? [] : specPhase,
-        ticketPhase: stage === "spec" ? [] : ticketPhase,
-        optInHeavyGates,
+        specPhase: stage !== "ticket" && companions ? specPhase : [],
+        ticketPhase: tickets && companions ? ticketPhase : [],
+        optInHeavyGates: tickets && companions ? optInHeavyGates : [],
         leanAutopilotChecklist,
     };
 }

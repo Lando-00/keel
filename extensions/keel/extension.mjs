@@ -29,9 +29,9 @@ async function handleWorkitemCommand(session, ctx) {
             await session.log(await dispatchWorkstreamTool({ action: "list" }));
             return;
         }
-        if (sub === "frontier") {
+        if (sub === "frontier" || sub === "reconcile") {
             await session.log(
-                await dispatchWorkstreamTool({ action: "frontier", slug: tail || undefined }),
+                await dispatchWorkstreamTool({ action: sub, slug: tail || undefined, format: "text" }),
             );
             return;
         }
@@ -79,7 +79,7 @@ async function handleWorkitemCommand(session, ctx) {
             return;
         }
         await session.log(
-            "keel: usage - /workitem [status | list | open <ref> | use <slug> | frontier | packet [teach|ticket <id>|spike] | init-ado | doctor]",
+            "keel: usage - /workitem [status | list | open <ref> | use <slug> | frontier | reconcile [slug] | packet [teach|ticket <id>|spike] | init-ado | doctor]",
         );
     } catch (err) {
         await session.log(`keel error: ${err.message}`);

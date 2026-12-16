@@ -9,19 +9,25 @@ metadata:
 
 # Teach Me
 
-Build durable **storage-strength** understanding of the codebase, domain vocabulary, and active ticket slices while keeping the repository working tree clean and read-only.
+Teach only on request. Use an interactive child if available or the Teach packet inline on CLI. Keep the repository read-only. Learning never blocks delivery.
 
 ## 1. Ground Code & History (`pstack:teach`)
 
-Invoke the plugin-qualified `pstack:teach` skill so `how` and `why` trace the real files and commit history. Lead with a plain 2–4 sentence account of the concrete mechanism, then deepen one layer at a time at the user's pace.
+Use `pstack:teach` when available. Otherwise trace the relevant files and commit history directly. Explain one concrete behavior in plain language.
+
+**Done when:** The explanation cites the code and distinguishes observed behavior from inferred intent.
 
 ## 2. Drive the Visual Studio (`keel-learn` Canvas)
 
-Inspect `keel-learn` with `list_canvas_capabilities` when needed, open it via `open_canvas`, and populate all three tabs with `invoke_canvas_action` (`publish_lesson`):
+If Canvas is available, inspect `keel-learn` with `list_canvas_capabilities`, open it and use `publish_lesson`. Otherwise present the same material inline:
 - **Architecture Diagram**: progressive left-to-right component and data-flow nodes anchored to real `file:line` references.
 - **Glossary & Concepts**: Tufte-compact reference cards pairing `GLOSSARY.md` terms and module invariants with why each matters.
 - **Active-Recall Quiz**: 2–4 desirable-difficulty retrieval questions with equal-length options and varied answer positions that test non-obvious invariants, edge cases, and failure modes.
 
+**Done when:** The learner has a diagram, terms and recall questions in chat or on Canvas.
+
 ## 3. Anchor Lines in VS Code (`porthole`)
 
-Load `porthole_windows`, `porthole_annotate`, and `porthole_tour` via `tool_search_tool`. When a Porthole window is already bound to this workspace, mark or tour exact source lines (`openIfClosed` omitted). Suggest `/walkthrough <topic>` or `/diagram` whenever opening an editor tour clarifies control flow.
+If Porthole is available, load `porthole_windows`, `porthole_annotate`, and `porthole_tour` via `tool_search_tool`. Use only an already bound window. Otherwise cite the exact lines inline.
+
+**Done when:** The learner can locate the relevant source without opening another tool.

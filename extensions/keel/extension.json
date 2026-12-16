@@ -4,7 +4,7 @@
   "commands": [
     {
       "name": "workitem",
-      "description": "Inspect or manage Keel workstreams (0 tokens): /workitem [status | list | open <ref> | use <slug> | frontier | packet [teach|ticket <id>|spike] | init-ado | doctor]"
+      "description": "Inspect or manage Keel workstreams: /workitem [status | list | open <ref> | use <slug> | frontier | reconcile [slug] | packet [teach|ticket <id>|spike] | init-ado | doctor]"
     },
     {
       "name": "wt",
@@ -26,7 +26,7 @@
   "tools": [
     {
       "name": "keel_workstream",
-      "description": "Manage a 10x engineering workstream across GitHub and Azure DevOps: auto-grill facts/decisions, Lean Autopilot ticket DAG & ready frontier, per-ticket/Teach kickoff packets, SHA-bound verdicts, and repo tracker setup.",
+      "description": "Plan and inspect Keel workstreams. Reconcile before resuming. Claim a slice before launch and spawn only on acquired: true. Release confirmed stops or failed launches. Record SHA-bound verdicts.",
       "defer": "auto",
       "exposure": "automatic",
       "parameters": {
@@ -45,6 +45,9 @@
               "resolve_decision",
               "set_strategy",
               "frontier",
+              "claim",
+              "release",
+              "reconcile",
               "record_learn_session",
               "record_spike",
               "update_slice",
@@ -144,6 +147,9 @@
             ],
             "description": "Chosen PR decomposition strategy."
           },
+          "maxConcurrentWorkers": { "type": "integer", "minimum": 1, "description": "Reserved and running attempts combined. Defaults to 2." },
+          "profile": { "type": "string", "enum": ["quick", "standard", "full", "explore", "learn"] },
+          "learn": { "type": "boolean" },
           "estimatedPrs": {
             "type": "integer",
             "description": "Estimated number of PRs."
@@ -163,6 +169,7 @@
                 "title": { "type": "string" },
                 "summary": { "type": "string" },
                 "dependsOn": { "type": "array", "items": { "type": "string" } },
+                "exclusiveResources": { "type": "array", "items": { "type": "string" } },
                 "tddMode": {
                   "type": "string",
                   "enum": ["mattpocock-seam", "pstack-regression", "none-mechanical"]
@@ -180,6 +187,23 @@
           "branch": { "type": "string" },
           "worktreePath": { "type": "string" },
           "childSessionId": { "type": "string" },
+          "attemptId": { "type": "string", "description": "Unique assignment ID. Reuse only for the same attempt." },
+          "expectedRevision": { "type": "integer", "minimum": 0, "description": "Current slice revision for claim, update_slice or release. Initially zero." },
+          "targetBranch": { "type": "string" },
+          "landedSha": { "type": "string", "description": "Actual landing commit, including squash merges." },
+          "prStatus": { "type": "string", "enum": ["none", "open", "closed", "merged"] },
+          "workerFinished": { "type": "boolean" },
+          "coordinator": { "type": "boolean" },
+          "carveRequired": { "type": "boolean" },
+          "adoptLegacy": { "type": "boolean", "description": "Explicitly adopt an existing legacy worker." },
+          "reason": { "type": "string", "description": "Confirmed release reason, e.g. spawn_failed or worker_stopped." },
+          "spawnFailed": { "type": "boolean" },
+          "workerStopped": { "type": "boolean" },
+          "observations": { "type": "object", "description": "Optional Git snapshot with baseSha, slices by ID and unmatchedWorktrees. Omit to inspect live Git." },
+          "externalObservations": { "type": "object", "description": "Coordinator observations: prs and sessions keyed by attempt ID." },
+          "apply": { "type": "boolean", "description": "Reconcile is report-only unless true. Apply guarded attachments and verdict demotions only." },
+          "expectedRevisions": { "type": "object", "additionalProperties": { "type": "integer", "minimum": 0 } },
+          "format": { "type": "string", "enum": ["json", "text"], "description": "Reconcile output. Defaults to JSON." },
           "baseSha": { "type": "string" },
           "headSha": { "type": "string" },
           "prNumber": { "type": "integer" },
@@ -197,7 +221,7 @@
           "sliceId": { "type": "string" },
           "state": {
             "type": "string",
-            "enum": ["planned", "in_progress", "verified", "pr_open", "merged", "blocked"]
+            "enum": ["in_progress", "verified", "pr_open", "merged", "blocked"]
           },
           "checks": {
             "type": "object",
@@ -229,6 +253,18 @@
           "slug": {
             "type": "string",
             "description": "Optional workstream slug (defaults to active workstream when description is omitted)."
+          },
+          "profile": { "type": "string", "enum": ["quick", "standard", "full", "explore", "learn"] },
+          "learn": { "type": "boolean" },
+          "capabilities": {
+            "type": "object",
+            "properties": {
+              "createSession": { "type": "boolean" },
+              "taskWorkers": { "type": "boolean" },
+              "canvases": { "type": "boolean" },
+              "porthole": { "type": "boolean" },
+              "companionSkills": { "type": "boolean", "description": "Whether companion skill plugins are available." }
+            }
           },
           "description": {
             "type": "string",

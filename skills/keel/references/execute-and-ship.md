@@ -1,28 +1,36 @@
-# Execute, Orchestrate & Ship
+# Execute and ship
 
-## 1. Dual Launch on Plan Lock
+## 1. Recover before resuming
 
-1. **Companion Teach Session (Copilot App)**:
-   - Generate the `teach` kickoff prompt from `keel_workstream` (`packet`).
-   - Spawn `create_session` (`name: "Learn: <Title>"`, `coordinate_with_creator: false`, `kickoff: { mode: "interactive", prompt }`) and record its ID (`record_learn_session`).
-2. **Ticket Worker Fan-Out (`1 ticket = 1 branch = 1 PR`)**:
-   - Query `keel_workstream` (`frontier`) for unblocked `ready` slices, and generate each slice's standalone prompt via `keel_workstream` (`packet`).
-   - **GitHub Copilot App (`create_session` present)**:
-     - *Parallel ready slices*: spawn one `create_session` per ready slice (`workspace_type: "worktree"`, `coordinate_with_creator: true`, `notify_on_idle: "once"`, `kickoff: { mode: "autopilot", prompt }`).
-     - *Stacked slices*: spawn Layer 1 first; end the turn and resume on its idle notification; verify its pushed branch via `get_session`; record the slice state in `keel_workstream` (`update_slice`); then spawn Layer 2 with `base_branch` set to Layer 1's branch.
-   - **Copilot CLI (`create_session` absent)**:
-     - Ensure `<repo>.worktrees\<slug>-<sliceId>` via `keel_worktree` (`ensure`) and dispatch background `task` workers (`mode: "background"`) with the generated ticket prompt.
+Run `/workitem reconcile [slug]` before resuming or retrying an uncertain launch. The default report changes nothing. Compare local Git evidence with the forge and known workers. A timeout, missing session, or idle notification does not prove a worker stopped.
 
-## 2. Lean-Autopilot Worker Rules
+Keep ambiguous reservations. For a unique match, use `reconcile` with explicit apply and current revisions to attach the worker or invalidate stale evidence. Use `release` only after confirming a failed launch or stopped worker. Preserve branches and changes. Refresh after a revision conflict.
 
-Inside each ticket worker:
-- Stay strictly within the slice's **file fence** (plus matching test files); message the coordinator if cross-fence edits appear necessary.
-- Drive `mattpocock-skills:tdd` for feature seams or `pstack:tdd` for bug regressions; check live diagnostics via `porthole_problems` when connected.
-- Run the slice's **exit predicate**, strip slop (`deslop` + `no-comments`) on AI-heavy diffs, and run Matt's two-axis `code-review` (`Standards` + `Spec`), plus `thermos` or `benchmark-checklist` when stamped on the slice.
-- Cap self-fix retries at **two rounds**; escalate unresolved blockers with exact command output.
+**Done when:** Each interrupted attempt has an identified owner, a confirmed release, or a reported blocker. Exploration stops with recorded findings.
 
-## 3. Forge-Native PRs & Rebase Freshness
+## 2. Claim before launch
 
-- **GitHub**: Format PRs with `pr` + `technical-writing` + `unslop` (honoring the App's PR assessment setting). Link dependent layers with `pr-stack`. Arm `babysit` or `manage_agent_merge` only after the full stack is open and requested.
-- **Azure DevOps**: Open PRs via `az repos pr create --source-branch <branch> --target-branch <base> --work-items <id>`. Chain stacked slices with `--target-branch <parent-branch>` and retarget onto `main` as lower PRs merge.
-- **Rebase check**: Record `(baseSha, headSha, branch, prUrl)` in `keel_workstream` (`update_slice`). Re-run the slice's **exit predicate** whenever rebasing changes either SHA.
+1. Refresh the configured workstream base. Check `frontier` for candidates. A single unmerged parent must have a published, currently verified tip. For multiple parents, wait until the refreshed base contains every confirmed landing commit, including squash results.
+2. Call `claim` with a unique attempt ID and current slice revision. The claim pins the base and reserves a worker slot and all exclusive resources together. The default cap is two. Only `acquired: true` permits a launch. A replay never authorizes another worker.
+3. Generate the ticket packet after claiming. Pass the pinned base and attempt identity to one isolated worker. With `create_session`, use a coordinated App worktree session in Autopilot mode on the pinned branch. Otherwise use `keel_worktree` to ensure a sibling worktree and launch a CLI `task` worker there. Without either capability, hand off the packet manually.
+4. Confirm the checkout starts at the pinned revision. Record the worker identity, branch and path with `update_slice` under that attempt and the latest revision. Reconcile any uncertain result before retrying.
+
+Only if the user requests Learn, generate a Teach packet. Start an interactive App child and record its session ID when available. Otherwise use the packet inline. Canvas and Porthole are optional.
+
+**Done when:** Each launched worker has one claim and an isolated checkout. Unresolved launches retain their reservations.
+
+## 3. Verify the committed change
+
+Stay inside the file fence, including tests. Stop and report any missing path. Use available skills for seam TDD or regression testing. Run the exit command, review the diff against standards and the spec, and run any required carve audit. Report unavailable checks as blockers. Stop after the planned retry limit, normally two rounds.
+
+Commit the changes and keep the checkout clean. Supply the tested target, base SHA, head SHA and complete check results to `update_slice`. Keel audits the committed diff against the fence, including deletions and both sides of moves. Record worker completion separately from PR status and verification.
+
+**Done when:** The current comparison passes the fence audit and required checks, or the worker reports a concrete blocker.
+
+## 4. Publish and confirm delivery
+
+On GitHub, use the App or `gh` to open the PR. On Azure DevOps, use `az repos pr create --source-branch <branch> --target-branch <target> --work-items <id>`. For a stack, target the verified parent branch first. On either forge, after the parent merges, retarget the child onto the workstream's configured `baseBranch`. After a squash merge, restack only the child's changes.
+
+Record the PR and its status. A change to the target or either SHA invalidates the verdict. Rerun all required checks before accepting the PR or unlocking dependents. Confirm the actual landing commit on the refreshed base before recording a merge.
+
+**Done when:** Every delivery slice has a currently verified open PR or a confirmed merge. A live Learn session is never required.

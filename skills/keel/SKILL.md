@@ -1,6 +1,6 @@
 ---
 name: keel
-description: "Orchestrate end-to-end engineering work items across GitHub and Azure DevOps: auto-grill, lock ticket graphs, and launch parallel Teach plus Autopilot sessions."
+description: "Plan, claim, reconcile, and verify work across GitHub and Azure DevOps with isolated App or CLI workers and optional teaching."
 user-invocable: true
 metadata:
   author: Lando-00
@@ -16,7 +16,8 @@ Load `keel_workstream`, `keel_advise_skills`, `keel_worktree`, and `keel_carve` 
 1. Open or resume the workstream with `keel_workstream` (`open` or `status`).
 2. State the user's goal, the root problem, and the expected blast radius in three sentences.
 3. Route by starting state:
-   - **Active workstream in `carve` or `execute`** -> jump directly to Stage 4.
+   - **Resume**: Run `/workitem reconcile` before restarting any work. Follow the reported actions in [the execution guide](references/execute-and-ship.md).
+   - **Explore**: Record findings and supporting evidence. Stop before production dispatch.
    - **Bug or regression** -> ensure repo tracker docs exist (`keel_workstream` `init_tracker_docs`), invoke `diagnosing-bugs` to establish one deterministic **red** reproduction command, then jump to Stage 3 (`single-surgical`).
    - **Feature, design, or refactor** -> continue to Stage 2.
 
@@ -30,14 +31,14 @@ Invoke the `grill-docs` skill (`auto` mode by default; `interactive` mode only w
 
 ## Stage 3: Spec, Skill Stamp & PR Strategy
 
-1. Call `keel_advise_skills` on the workstream summary. Execute any Spec-Creation skills it flags (`codebase-design` + `architect` / `arena` for module boundaries; `interrogate` for security or concurrency; `prototype` for isolated state or UI probes).
+1. Call `keel_advise_skills` with the requested profile and available host tools. Use `quick` for small regressions, `standard` by default, or `full` for extended risk review. `learn` adds teaching to standard delivery. Users can also request teaching with any profile. Run only relevant, available skills.
 2. Select the PR strategy and count using [`references/pr-strategies.md`](references/pr-strategies.md).
-3. Lock the strategy and acyclic ticket DAG in `keel_workstream` (`set_strategy`), giving every slice a disjoint **file fence**, a checkable **exit predicate**, and its advised skill stamp. Mirror slices to the configured tracker when requested.
+3. Lock the policy and slice graph with `set_strategy`. Declare all source and test paths, exclusive resources and a checkable exit command for each slice. Parallel file fences must not overlap, even on paths that do not exist yet. Reserve dependencies for code prerequisites.
 
 **Done when:** `keel_workstream` holds a locked strategy and an acyclic, file-fenced slice graph (or explicit spike hypotheses for `spike-then-carve`).
 
-## Stage 4: Dual Launch & Verification
+## Stage 4: Claim, launch and verify
 
-Follow [`references/execute-and-ship.md`](references/execute-and-ship.md) to spawn the parallel **Companion Teach** session alongside **Autopilot** ticket workers, advance the **ready frontier** on idle notifications, and verify every PR before landing.
+Follow [the execution guide](references/execute-and-ship.md). Reconcile before resuming. Make an atomic `claim` before launching each worker. Spawn only on `acquired: true`. If requested, teach in an interactive App child or use an inline Teach packet on CLI.
 
-**Done when:** The Companion Teach session is live, every ticket slice (or spike -> `carve` stack) has an open, verified PR at its current HEAD SHA, and any repo-environment lesson is surfaced for `/mattpocock-skills:retro` or `correct`.
+**Done when:** Every delivery slice has an open PR verified at its current target, base SHA and head SHA, or a confirmed merge. Learn is optional. Exploration ends with recorded findings.
