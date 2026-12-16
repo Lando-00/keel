@@ -1,0 +1,232 @@
+import { existsSync } from "node:fs";
+
+import { assertValidGitRef, canonicalComparePath, isValidGitOid, runCommand } from "./command.mjs";
+import { resolveRepoTopology } from "./topology.mjs";
+
+function git(cwd, ...args) {
+    return runCommand("git", ["--no-optional-locks", "--no-lazy-fetch", ...args], { cwd });
+}
+
+async function branchTip(cwd, branch, problems, label, remote = false) {
+    try {
+        assertValidGitRef(branch);
+    } catch {
+        problems.push(`invalid_${label}_ref`);
+        return null;
+    }
+    const prefix = remote ? "refs/remotes/origin/" : "refs/heads/";
+    const result = await git(cwd, "rev-parse", "--verify", "--quiet", `${prefix}${branch}^{commit}`);
+    if (result.ok && isValidGitOid(result.stdout)) return result.stdout.trim();
+    if (result.code !== 1) problems.push(`${label}_unknown`);
+    return null;
+}
+
+async function landing(cwd, landedSha, baseSha, problems) {
+    if (!landedSha) return null;
+    if (isValidGitOid(landedSha) && baseSha) {
+        const result = await git(cwd, "merge-base", "--is-ancestor", landedSha, baseSha);
+        if (result.ok) return true;
+        if (result.code === 1 && !result.timedOut) return false;
+    }
+    problems.push("landing_unknown");
+    return null;
+}
+
+async function inspectTree(tree, problems) {
+    if (tree.prunable || !existsSync(tree.path)) {
+        problems.push(tree.prunable ? "prunable_worktree" : "missing_worktree");
+        return null;
+    }
+    if (tree.detached) problems.push("detached_head");
+    const status = await git(tree.path, "status", "--porcelain", "--untracked-files=normal");
+    if (status.ok) return status.stdout.length > 0;
+    problems.push("status_unknown");
+    return null;
+}
+
+function merged(rec) {
+    return rec.pr === "merged" || rec.state === "merged";
+}
+
+function byPath(a, b) {
+    return a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
+}
+
+export async function observeGit({ cwd = process.cwd(), ws }) {
+    const topology = await resolveRepoTopology(cwd);
+    if (!topology.isGitRepo) throw new Error(topology.error);
+    const trees = topology.worktrees.filter((tree) => !tree.bare);
+    const byCheckout = new Map(trees.map((tree) => [canonicalComparePath(tree.path), tree]));
+    const matched = new Set();
+    const baseProblems = [];
+    const baseSha = await branchTip(cwd, ws.baseBranch, baseProblems, "target");
+    const slices = {};
+    for (const { sliceId } of ws.strategy?.slices ?? []) {
+        const rec = ws.sliceRecords?.[sliceId] ?? {};
+        const targetBranch = rec.attempt?.baseBranch ?? rec.targetBranch ?? rec.baseBranch ?? ws.baseBranch;
+        const onBase = targetBranch === ws.baseBranch;
+        const problems = onBase ? [...baseProblems] : [];
+        const targetSha = onBase ? baseSha : await branchTip(cwd, targetBranch, problems, "target");
+        if (!targetSha && !merged(rec) && !problems.length) problems.push("missing_target_branch");
+
+        const recordedTree = byCheckout.get(canonicalComparePath(rec.worktreePath));
+        const tree = recordedTree ?? trees.find((wt) => rec.branch && wt.branch === rec.branch);
+        if (tree) matched.add(tree);
+        if (rec.worktreePath && !recordedTree && !merged(rec)) problems.push("missing_worktree");
+        if (tree?.branch && rec.branch && tree.branch !== rec.branch) problems.push("branch_mismatch");
+        const ref = rec.branch ?? tree?.branch;
+        const local = ref ? await branchTip(cwd, ref, problems, "branch") : null;
+        const valid = ref && !problems.includes("invalid_branch_ref");
+        if (valid && !local && !merged(rec) && !problems.includes("branch_unknown")) {
+            problems.push("missing_branch");
+        }
+        const publishedSha = valid ? await branchTip(cwd, ref, problems, "published", true) : null;
+        const dirty = tree ? await inspectTree(tree, problems) : null;
+        const headSha = tree ? tree.head : local;
+        if (tree && (!isValidGitOid(headSha) || /^0+$/.test(headSha))) problems.push("head_unknown");
+        slices[sliceId] = {
+            branch: tree ? tree.branch : ref ?? null,
+            targetBranch: targetBranch ?? null,
+            baseSha: targetSha,
+            headSha: problems.includes("head_unknown") ? null : headSha,
+            publishedSha,
+            landingConfirmed: await landing(cwd, rec.landedSha, baseSha, problems),
+            dirty,
+            worktreePath: tree?.path ?? null,
+            problems,
+        };
+    }
+    const unmatchedWorktrees = [];
+    for (const tree of trees) {
+        if (tree.path === topology.mainRepoRoot || matched.has(tree) || !tree.branch?.startsWith("keel/")) continue;
+        const problems = [];
+        const dirty = await inspectTree(tree, problems);
+        unmatchedWorktrees.push({ path: tree.path, branch: tree.branch, headSha: tree.head, dirty, problems });
+    }
+    return { baseSha, slices, unmatchedWorktrees: unmatchedWorktrees.sort(byPath) };
+}
+
+function matches(evidence, sliceId, attemptId) {
+    return evidence && (evidence.attemptId == null || evidence.attemptId === attemptId) &&
+        (evidence.sliceId == null || evidence.sliceId === sliceId);
+}
+
+function classifyWorker(sliceId, rec, obs, candidates, pr, recordedPr, add) {
+    const attemptId = rec.attempt?.id;
+    const childSessionId = rec.childSessionId ?? null;
+    const recorded = { attemptId: attemptId ?? null, childSessionId };
+    const confirm = (observed) => add("confirm_worker", recorded, observed,
+        "Keep reservations. Confirm the worker identity and status before resuming.");
+    if (rec.attempt?.releasedAt) return;
+    if (!attemptId) {
+        if (rec.state === "in_progress" && !childSessionId) confirm("unknown");
+        return;
+    }
+    if (obs.problems?.includes("detached_head")) return confirm("detached_head");
+    if (!Array.isArray(candidates) || !candidates.length) return confirm("unknown");
+    if (candidates.length !== 1) return confirm("ambiguous");
+    const worker = candidates[0];
+    if (!matches(worker, sliceId, attemptId)) return confirm("unknown");
+    const { sessionId = null, status = null } = worker;
+    if (childSessionId && sessionId !== childSessionId) return confirm({ sessionId, status });
+    if (status === "stopped" || status === "failed_launch") {
+        add("release_claim", recorded, { sessionId, status },
+            "Release this attempt's reservations. Preserve the branch and changes for retry.");
+        return;
+    }
+    if (!["running", "idle"].includes(status) || typeof sessionId !== "string" || !sessionId.trim()) {
+        return confirm({ sessionId, status });
+    }
+    if (!childSessionId) add("attach_session", null, sessionId, `Attach this session to attempt '${attemptId}'.`);
+    if (status === "idle" && !["merged", "open"].includes(pr ?? recordedPr)) {
+        add("idle_without_pr", childSessionId, { sessionId, pr },
+            "Inspect the idle session and confirm PR status. Preserve its work.");
+    }
+}
+
+function revisions(source) {
+    return {
+        targetBranch: source.targetBranch ?? null,
+        baseSha: source.baseSha ?? null,
+        headSha: source.headSha ?? null,
+    };
+}
+
+function classifyVerdict(checks, obs, forge, add) {
+    const verified = {
+        targetBranch: checks.verifiedTargetBranch,
+        baseSha: checks.verifiedBaseSha,
+        headSha: checks.verifiedHeadSha,
+    };
+    const local = revisions(obs);
+    const external = revisions(forge);
+    const drift = Object.keys(verified).some((key) => verified[key] &&
+        [local, external].some((source) => source[key] && source[key] !== verified[key]));
+    if (drift) {
+        add("verdict_drift", revisions(verified), { local, external },
+            "Invalidate the verdict, refresh the target and head, and rerun verification.");
+    } else if (Object.keys(verified).some((key) => verified[key] && !local[key])) {
+        add("verdict_unknown", revisions(verified), local, "Refresh missing Git evidence before trusting the verdict.");
+    }
+}
+
+function classifyCheckout(rec, obs, add) {
+    for (const problem of obs.problems ?? []) {
+        switch (problem) {
+            case "missing_branch":
+            case "branch_mismatch":
+                add(problem, rec.branch, problem === "missing_branch" ? null : obs.branch,
+                    "Inspect the branch and reattach the intended checkout. Preserve changes.");
+                break;
+            case "missing_worktree":
+            case "prunable_worktree":
+                add(problem, rec.worktreePath, obs.worktreePath, "Inspect and reattach the worktree. Preserve changes.");
+                break;
+            case "detached_head":
+                add(problem, rec.branch, obs.headSha, "Keep reservations. Inspect detached HEAD before reattaching.");
+                break;
+            default:
+                add(problem, null, null, "Inspect the unresolved Git evidence before resuming.");
+        }
+    }
+    if (obs.dirty) add("dirty_worktree", null, obs.worktreePath, "Inspect and preserve uncommitted changes.");
+}
+
+export function reconcile(ws, observations, externalObservations = {}) {
+    const findings = [];
+    for (const { sliceId } of ws.strategy?.slices ?? []) {
+        const rec = ws.sliceRecords?.[sliceId] ?? {};
+        const obs = observations.slices?.[sliceId] ?? {};
+        const add = (code, recorded, observed, nextAction) => findings.push({
+            sliceId, code, recorded: recorded ?? null, observed: observed ?? null, nextAction,
+        });
+        if (merged(rec)) {
+            if (obs.landingConfirmed === false || (rec.landedSha && obs.landingConfirmed == null)) {
+                add("landing_unconfirmed", rec.landedSha, obs.landingConfirmed,
+                    "Refresh the workstream base and confirm landed commit ancestry.");
+            }
+            continue;
+        }
+        const attemptId = rec.attempt?.id;
+        const { prs, sessions } = externalObservations;
+        const evidence = (attemptId ? prs?.[attemptId] : null) ?? prs?.[sliceId];
+        const forge = matches(evidence, sliceId, attemptId) ? evidence : {};
+        const pr = ["none", "open", "closed", "merged"].includes(forge.status) ? forge.status : null;
+        const recordedPr = rec.pr ?? (rec.state === "pr_open" || rec.prNumber || rec.prUrl ? "open" : "none");
+        classifyWorker(sliceId, rec, obs, sessions?.[attemptId], pr, recordedPr, add);
+        if (pr && pr !== recordedPr) {
+            add("pr_status", recordedPr, pr, "Confirm delivery status separately from verification and landing.");
+        }
+        if (rec.checks) classifyVerdict(rec.checks, obs, forge, add);
+        classifyCheckout(rec, obs, add);
+    }
+    const candidates = (observations.unmatchedWorktrees ?? []).filter((wt) => wt.branch?.startsWith("keel/"));
+    for (const { path, branch, headSha, dirty } of candidates.sort(byPath)) {
+        findings.push({
+            sliceId: null, code: "orphan_worktree", recorded: null,
+            observed: { path, branch, headSha: headSha ?? null, dirty: dirty ?? null },
+            nextAction: "Inspect this unmatched Keel worktree and confirm ownership. Preserve its contents.",
+        });
+    }
+    return { workstream: ws.slug, findings };
+}
