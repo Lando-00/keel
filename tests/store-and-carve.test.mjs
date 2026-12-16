@@ -12,6 +12,7 @@ import {
 } from "../extensions/keel/lib/carve.mjs";
 import {
     buildHandoffPacket,
+    claimSlice,
     openWorkstream,
     recordDecision,
     recordFact,
@@ -131,26 +132,83 @@ test("workstream enforces product-question gate, permits empirical spike questio
     assert.match(spikePacket, /Use 30s grace window/);
     assert.match(spikePacket, /Q02: Does concurrent refresh race under load\?/);
 
-    // SHA-bound slice verdict becomes stale when rebased onto a new baseSha/headSha
-    const fakeHead1 = "1111111111111111111111111111111111111111";
-    const fakeHead2 = "2222222222222222222222222222222222222222";
+    await setPrStrategy({
+        cwd: repoDir,
+        strategy: "tracer-slices",
+        rationale: "Single planned core slice after spike hypotheses are captured",
+        slices: [
+            {
+                sliceId: "01-core",
+                title: "feat: core grace window",
+                ownedGlobs: ["src/auth.js"],
+            },
+        ],
+    });
+    const claimed = await claimSlice({
+        cwd: repoDir,
+        sliceId: "01-core",
+        attemptId: "att-core-1",
+        expectedRevision: 0,
+    });
+    assert.equal(claimed.acquired, true);
+
+    git(repoDir, ["checkout", "-b", "feat/01-core"]);
+    writeFileSync(
+        join(repoDir, "src", "auth.js"),
+        [
+            "export function verifySession(token) {",
+            "  if (!token) return false;",
+            "  return token.startsWith('valid:') || token === 'grace:ok';",
+            "}",
+            "",
+        ].join("\n"),
+        "utf8",
+    );
+    git(repoDir, ["add", "src/auth.js"]);
+    git(repoDir, ["commit", "-m", "feat: add grace window"]);
+    const head1 = git(repoDir, ["rev-parse", "HEAD"]);
+
     const v1 = await updateSliceStatus({
         cwd: repoDir,
         sliceId: "01-core",
+        attemptId: "att-core-1",
+        expectedRevision: claimed.revision,
+        branch: "feat/01-core",
+        worktreePath: repoDir,
         baseSha,
-        headSha: fakeHead1,
+        headSha: head1,
         state: "verified",
         checks: { testsPassed: true, codeReviewClean: true },
     });
+    assert.equal(v1.verification, "passed");
+    assert.equal(v1.checks.fenceClean, true);
     assert.equal(v1.checks.staleAfterRebase, false);
+
+    writeFileSync(
+        join(repoDir, "src", "auth.js"),
+        [
+            "export function verifySession(token) {",
+            "  if (!token) return false;",
+            "  return token.startsWith('valid:') || token.startsWith('grace:');",
+            "}",
+            "",
+        ].join("\n"),
+        "utf8",
+    );
+    git(repoDir, ["add", "src/auth.js"]);
+    git(repoDir, ["commit", "-m", "feat: generalize grace prefix"]);
+    const head2 = git(repoDir, ["rev-parse", "HEAD"]);
 
     const v2 = await updateSliceStatus({
         cwd: repoDir,
         sliceId: "01-core",
+        attemptId: "att-core-1",
+        expectedRevision: v1.revision,
         baseSha,
-        headSha: fakeHead2,
+        headSha: head2,
         state: "pr_open",
     });
+    assert.equal(v2.verification, "stale");
     assert.equal(v2.checks.staleAfterRebase, true);
 });
 

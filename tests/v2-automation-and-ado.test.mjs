@@ -10,6 +10,7 @@ import { loadAtlasState, loadLearnState, saveAtlasState, saveLearnState } from "
 import { initTrackerAndDomainDocs, parseRemoteHost } from "../extensions/keel/lib/forge.mjs";
 import {
     buildHandoffPacket,
+    claimSlice,
     computeWorkstreamFrontier,
     openWorkstream,
     recordDecision,
@@ -182,14 +183,61 @@ test("Lean Autopilot enforces parallel file fencing, computes ready frontier, an
     );
     assert.equal(f1.blocked.length, 2);
 
-    // Once 01-contract opens its PR and records its branch, BOTH 02-queue and 03-api unlock in parallel!
+    const bareDir = join(sandbox, "origin.git");
+    git(sandbox, ["init", "--bare", bareDir]);
+    git(repoDir, ["remote", "set-url", "origin", bareDir]);
+    git(repoDir, ["push", "-u", "origin", "main"]);
+    const baseSha = git(repoDir, ["rev-parse", "main"]);
+
+    const claimed = await claimSlice({
+        cwd: repoDir,
+        sliceId: "01-contract",
+        attemptId: "att-contract-1",
+        expectedRevision: 0,
+    });
+    assert.equal(claimed.acquired, true);
+
+    git(repoDir, ["checkout", "-b", "feat/4821-01-contract"]);
+    mkdirSync(join(repoDir, "src", "contracts"), { recursive: true });
+    writeFileSync(join(repoDir, "src", "contracts", "types.js"), "export const RETRY_LIMIT = 3;\n", "utf8");
+    git(repoDir, ["add", "src/contracts/types.js"]);
+    git(repoDir, ["commit", "-m", "feat(billing): retry queue types"]);
+    const headSha = git(repoDir, ["rev-parse", "HEAD"]);
+
+    const opened = await updateSliceStatus({
+        cwd: repoDir,
+        sliceId: "01-contract",
+        attemptId: "att-contract-1",
+        expectedRevision: claimed.revision,
+        branch: "feat/4821-01-contract",
+        worktreePath: repoDir,
+        childSessionId: "session-child-01",
+        baseSha,
+        headSha,
+        state: "pr_open",
+    });
+
+    const fOpenOnly = await computeWorkstreamFrontier({ cwd: repoDir });
+    assert.deepEqual(fOpenOnly.ready, []);
+    assert.equal(fOpenOnly.blocked.length, 2);
+
     await updateSliceStatus({
         cwd: repoDir,
         sliceId: "01-contract",
-        branch: "feat/4821-01-contract",
-        childSessionId: "session-child-01",
-        state: "pr_open",
+        attemptId: "att-contract-1",
+        expectedRevision: opened.revision,
+        baseSha,
+        headSha,
+        state: "verified",
+        checks: { testsPassed: true, codeReviewClean: true },
+        workerFinished: true,
     });
+
+    const fLocalVerified = await computeWorkstreamFrontier({ cwd: repoDir });
+    assert.deepEqual(fLocalVerified.ready, []);
+    assert.equal(fLocalVerified.blocked.length, 2);
+
+    git(repoDir, ["push", "-u", "origin", "feat/4821-01-contract"]);
 
     const f2 = await computeWorkstreamFrontier({ cwd: repoDir });
     assert.deepEqual(
@@ -197,6 +245,7 @@ test("Lean Autopilot enforces parallel file fencing, computes ready frontier, an
         ["02-queue", "03-api"],
     );
     assert.equal(f2.ready[0].suggestedBaseBranch, "feat/4821-01-contract");
+    assert.equal(f2.ready[1].suggestedBaseBranch, "feat/4821-01-contract");
 
     const teachPacket = await buildHandoffPacket({ cwd: repoDir, target: "teach" });
     assert.match(teachPacket, /keel-learn/);
@@ -209,6 +258,8 @@ test("Lean Autopilot enforces parallel file fencing, computes ready frontier, an
         sliceId: "02-queue",
     });
     assert.match(ticketPacket, /src\/queue\/\*\*/);
+    assert.match(ticketPacket, /strict explicit fence including tests/);
+    assert.doesNotMatch(ticketPacket, /plus matching test files/);
     assert.match(ticketPacket, /npm test -- tests\/queue\.test\.js/);
     assert.match(ticketPacket, /Cap self-fix loops at \*\*2 rounds\*\*/);
 });

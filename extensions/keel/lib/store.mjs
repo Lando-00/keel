@@ -7,16 +7,19 @@ import {
     readdirSync,
     readFileSync,
     renameSync,
-    statSync,
     unlinkSync,
     writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, hostname } from "node:os";
 import { dirname, join } from "node:path";
 
 import { adviseSkills } from "./advisor.mjs";
-import { assertValidSlug, isValidGitOid } from "./command.mjs";
+import { assertValidGitRef, assertValidSlug, isValidGitOid, runCommand } from "./command.mjs";
+import { auditFence, validateParallelFileFencing } from "./fencing.mjs";
 import { detectForge, initTrackerAndDomainDocs, resolveExternalWorkItem } from "./forge.mjs";
+import { computeFrontier, resolveSliceBase, validateSliceGraph } from "./frontier.mjs";
+import { observeGit, reconcile } from "./reconcile.mjs";
+import { normalizeRecord, transition } from "./state-machine.mjs";
 import { resolveRepoTopology } from "./topology.mjs";
 
 export const PR_STRATEGIES = [
@@ -28,34 +31,44 @@ export const PR_STRATEGIES = [
     "parallel-integration",
 ];
 
+export const WORKFLOW_PROFILES = [
+    "quick",
+    "standard",
+    "full",
+    "explore",
+    "learn",
+];
+
 function copilotHome() {
     return process.env.COPILOT_HOME || join(homedir(), ".copilot");
 }
 
-export async function resolveStoreRoot(cwd = process.cwd()) {
+export async function resolveStoreRoot(cwd = process.cwd(), { create = true } = {}) {
     const topology = await resolveRepoTopology(cwd);
     if (topology.isGitRepo && topology.commonGitDir) {
         const root = join(topology.commonGitDir, "keel");
-        mkdirSync(join(root, "workstreams"), { recursive: true });
+        if (create) mkdirSync(join(root, "workstreams"), { recursive: true });
         return { root, topology };
     }
     const fallback = join(copilotHome(), "keel", "standalone");
-    mkdirSync(join(fallback, "workstreams"), { recursive: true });
+    if (create) mkdirSync(join(fallback, "workstreams"), { recursive: true });
     return { root: fallback, topology };
 }
 
 function atomicWriteJson(filePath, value) {
-    mkdirSync(dirname(filePath), { recursive: true });
-    const tmp = `${filePath}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
-    writeFileSync(tmp, JSON.stringify(value, null, 2) + "\n", "utf8");
-    renameSync(tmp, filePath);
+    atomicWriteText(filePath, JSON.stringify(value, null, 2) + "\n");
 }
 
 function atomicWriteText(filePath, content) {
     mkdirSync(dirname(filePath), { recursive: true });
     const tmp = `${filePath}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
-    writeFileSync(tmp, content, "utf8");
-    renameSync(tmp, filePath);
+    try {
+        writeFileSync(tmp, content, "utf8");
+        renameSync(tmp, filePath);
+    } catch (err) {
+        if (existsSync(tmp)) unlinkSync(tmp);
+        throw err;
+    }
 }
 
 function readJsonOrNull(filePath) {
@@ -63,19 +76,26 @@ function readJsonOrNull(filePath) {
     return JSON.parse(readFileSync(filePath, "utf8"));
 }
 
-function isPidAlive(pid) {
-    if (!Number.isInteger(pid) || pid <= 0) return false;
+function readLockMeta(lockPath) {
     try {
-        process.kill(pid, 0);
-        return true;
+        const raw = readFileSync(lockPath, "utf8");
+        const parsed = JSON.parse(raw);
+        return parsed && typeof parsed === "object" ? parsed : null;
     } catch (err) {
-        return err && err.code === "EPERM";
+        if (err.code !== "ENOENT" && !(err instanceof SyntaxError)) throw err;
+        return null;
     }
 }
 
-async function withFileLock(lockPath, fn, { timeoutMs = 5_000, staleMs = 30_000 } = {}) {
+async function withFileLock(lockPath, fn, { timeoutMs } = {}) {
     mkdirSync(dirname(lockPath), { recursive: true });
-    const deadline = Date.now() + timeoutMs;
+    const effectiveTimeoutMs =
+        Number.isFinite(timeoutMs) && timeoutMs >= 0
+            ? timeoutMs
+            : 5_000;
+    const deadline = Date.now() + effectiveTimeoutMs;
+    const token = randomBytes(16).toString("hex");
+    const host = hostname();
 
     while (true) {
         try {
@@ -83,7 +103,12 @@ async function withFileLock(lockPath, fn, { timeoutMs = 5_000, staleMs = 30_000 
             try {
                 writeFileSync(
                     fd,
-                    JSON.stringify({ pid: process.pid, createdAt: Date.now() }),
+                    JSON.stringify({
+                        token,
+                        pid: process.pid,
+                        host,
+                        createdAt: new Date().toISOString(),
+                    }),
                     "utf8",
                 );
             } finally {
@@ -92,39 +117,25 @@ async function withFileLock(lockPath, fn, { timeoutMs = 5_000, staleMs = 30_000 
             break;
         } catch (err) {
             if (err.code !== "EEXIST") throw err;
-            try {
-                const raw = readFileSync(lockPath, "utf8");
-                const meta = JSON.parse(raw);
-                const age = Date.now() - (meta.createdAt || 0);
-                if (!isPidAlive(meta.pid) || age > staleMs) {
-                    unlinkSync(lockPath);
-                    continue;
-                }
-            } catch {
-                try {
-                    const st = statSync(lockPath);
-                    if (Date.now() - st.mtimeMs > staleMs) {
-                        unlinkSync(lockPath);
-                        continue;
-                    }
-                } catch {
-                    // Lock already released.
-                }
-            }
             if (Date.now() >= deadline) {
-                throw new Error(`Timed out acquiring lock '${lockPath}'.`);
+                const holder = readLockMeta(lockPath);
+                const detail = holder
+                    ? ` held by pid=${holder.pid ?? "unknown"} token=${holder.token ?? "unknown"} createdAt=${holder.createdAt ?? "unknown"}`
+                    : "";
+                throw new Error(
+                    `Timed out acquiring lock '${lockPath}'${detail}. Stop all writers before removing an abandoned lock.`,
+                );
             }
-            await new Promise((r) => setTimeout(r, 25));
+            await new Promise((r) => setTimeout(r, 20));
         }
     }
 
     try {
         return await fn();
     } finally {
-        try {
+        const current = readLockMeta(lockPath);
+        if (current?.token === token && current.pid === process.pid) {
             unlinkSync(lockPath);
-        } catch {
-            // Ignore cleanup race.
         }
     }
 }
@@ -155,26 +166,71 @@ function workstreamDir(storeRoot, slug) {
     return join(storeRoot, "workstreams", assertValidSlug(slug, "workstream slug"));
 }
 
+function resolveTargetSlug(storeRoot, slug) {
+    const targetSlug = slug ? assertValidSlug(slug, "workstream slug") : readActiveSlug(storeRoot);
+    if (!targetSlug) {
+        throw new Error("No active workstream. Open one first with action='open'.");
+    }
+    return targetSlug;
+}
+
+function readRawSliceRecord(dir, sliceId) {
+    const sliceFile = join(dir, "slices", `${sliceId}.json`);
+    if (!existsSync(sliceFile)) return null;
+    try {
+        const parsed = JSON.parse(readFileSync(sliceFile, "utf8"));
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+            return {
+                sliceId,
+                revision: -1,
+                malformed: true,
+                parseError: "Slice record must be a JSON object.",
+            };
+        }
+        return parsed;
+    } catch (err) {
+        return {
+            sliceId,
+            revision: -1,
+            malformed: true,
+            parseError: err.message,
+        };
+    }
+}
+
 function loadMergedWorkstream(storeRoot, slug) {
     const dir = workstreamDir(storeRoot, slug);
     const core = readJsonOrNull(join(dir, "workstream.json"));
     if (!core) return null;
 
     const slicesDir = join(dir, "slices");
-    const sliceRecords = {};
+    const sliceRecords = Object.create(null);
     if (existsSync(slicesDir)) {
         for (const file of readdirSync(slicesDir)) {
             if (!file.endsWith(".json")) continue;
-            const rec = readJsonOrNull(join(slicesDir, file));
-            if (rec?.sliceId) sliceRecords[rec.sliceId] = rec;
+            const fileId = file.slice(0, -5);
+            const raw = readRawSliceRecord(dir, fileId);
+            if (!raw) continue;
+            sliceRecords[fileId] = raw.malformed
+                ? raw
+                : normalizeRecord({ sliceId: fileId, ...raw });
         }
     }
 
     const carvePlan = readJsonOrNull(join(dir, "carve-plan.json"));
     const carveInventory = readJsonOrNull(join(dir, "carve-inventory.json"));
+    const strategy = core.strategy
+        ? {
+              maxConcurrentWorkers: 2,
+              profile: "standard",
+              learn: false,
+              ...core.strategy,
+          }
+        : null;
 
     return {
         ...core,
+        strategy,
         sliceRecords,
         carveSummary: carveInventory
             ? {
@@ -187,6 +243,26 @@ function loadMergedWorkstream(storeRoot, slug) {
               }
             : null,
     };
+}
+
+function refreshBriefInLock(root, slug, committed, kind = "workstream") {
+    const dir = workstreamDir(root, slug);
+    try {
+        const merged = loadMergedWorkstream(root, slug);
+        atomicWriteText(join(dir, "BRIEF.md"), renderBriefMarkdown(merged));
+        return merged;
+    } catch (err) {
+        const wrapped = new Error(
+            `Committed ${kind} update for workstream '${slug}', but BRIEF.md refresh failed (needs refresh): ${err.message}`,
+            { cause: err },
+        );
+        wrapped.code = "BRIEF_REFRESH_FAILED";
+        wrapped.committed = true;
+        wrapped.needsBriefRefresh = true;
+        if (kind === "slice") wrapped.record = committed;
+        else wrapped.workstream = committed;
+        throw wrapped;
+    }
 }
 
 export function renderBriefMarkdown(ws) {
@@ -265,6 +341,7 @@ export async function openWorkstream({
     title,
     ref,
     baseBranch,
+    lockTimeoutMs,
 } = {}) {
     const { root, topology } = await resolveStoreRoot(cwd);
     const forgeInfo = await detectForge(cwd);
@@ -280,53 +357,62 @@ export async function openWorkstream({
     const file = join(dir, "workstream.json");
     const lock = join(dir, "workstream.lock");
 
-    await withFileLock(lock, async () => {
-        const existing = readJsonOrNull(file);
-        const now = new Date().toISOString();
-        if (existing) {
-            if (title) existing.title = title.trim();
-            if (baseBranch) existing.baseBranch = baseBranch.trim();
-            existing.forge = forgeInfo.forge;
-            existing.updatedAt = now;
-            atomicWriteJson(file, existing);
-        } else {
-            const created = {
-                schemaVersion: 2,
-                slug: effectiveSlug,
-                title: effectiveTitle,
-                stage: "intake",
-                forge: forgeInfo.forge,
-                trackerMode: forgeInfo.trackerMode,
-                baseBranch: baseBranch || topology.defaultBranch || "main",
-                source: {
-                    kind: extMeta?.kind || (ref ? "ref" : "prompt"),
-                    ref: ref || effectiveTitle,
-                    url: extMeta?.url || undefined,
-                    number: extMeta?.number || undefined,
-                },
-                learnSessionId: null,
-                empiricalFacts: [],
-                openQuestions: [],
-                decisions: [],
-                agreedSeams: [],
-                strategy: {
-                    selected: null,
-                    rationale: null,
-                    estimatedPrs: null,
-                    spikeHypotheses: [],
-                    slices: [],
-                },
-                spike: null,
-                createdAt: now,
-                updatedAt: now,
-            };
-            atomicWriteJson(file, created);
-        }
-    });
+    const merged = await withFileLock(
+        lock,
+        async () => {
+            const existing = readJsonOrNull(file);
+            const now = new Date().toISOString();
+            let committed;
+            if (existing) {
+                if (title) existing.title = title.trim();
+                if (baseBranch) existing.baseBranch = baseBranch.trim();
+                existing.forge = forgeInfo.forge;
+                existing.updatedAt = now;
+                atomicWriteJson(file, existing);
+                committed = existing;
+            } else {
+                const created = {
+                    schemaVersion: 2,
+                    slug: effectiveSlug,
+                    title: effectiveTitle,
+                    stage: "intake",
+                    forge: forgeInfo.forge,
+                    trackerMode: forgeInfo.trackerMode,
+                    baseBranch: baseBranch || topology.defaultBranch || "main",
+                    source: {
+                        kind: extMeta?.kind || (ref ? "ref" : "prompt"),
+                        ref: ref || effectiveTitle,
+                        url: extMeta?.url || undefined,
+                        number: extMeta?.number || undefined,
+                    },
+                    learnSessionId: null,
+                    empiricalFacts: [],
+                    openQuestions: [],
+                    decisions: [],
+                    agreedSeams: [],
+                    strategy: {
+                        selected: null,
+                        rationale: null,
+                        estimatedPrs: null,
+                        maxConcurrentWorkers: 2,
+                        profile: "standard",
+                        learn: false,
+                        spikeHypotheses: [],
+                        slices: [],
+                    },
+                    spike: null,
+                    createdAt: now,
+                    updatedAt: now,
+                };
+                atomicWriteJson(file, created);
+                committed = created;
+            }
+            return refreshBriefInLock(root, effectiveSlug, committed, "workstream");
+        },
+        { timeoutMs: lockTimeoutMs },
+    );
 
     setActiveSlug(root, effectiveSlug);
-    const merged = loadMergedWorkstream(root, effectiveSlug);
-    atomicWriteText(join(dir, "BRIEF.md"), renderBriefMarkdown(merged));
     return merged;
 }
 
@@ -334,40 +420,40 @@ export async function mutateWorkstream({
     cwd = process.cwd(),
     slug,
     mutate,
+    lockTimeoutMs,
 }) {
     const { root } = await resolveStoreRoot(cwd);
-    const targetSlug = slug || readActiveSlug(root);
-    if (!targetSlug) {
-        throw new Error("No active workstream. Open one first with action='open'.");
-    }
+    const targetSlug = resolveTargetSlug(root, slug);
     const dir = workstreamDir(root, targetSlug);
     const file = join(dir, "workstream.json");
     const lock = join(dir, "workstream.lock");
 
-    await withFileLock(lock, async () => {
-        const ws = readJsonOrNull(file);
-        if (!ws) {
-            throw new Error(`Workstream '${targetSlug}' does not exist.`);
-        }
-        await mutate(ws, dir);
-        ws.updatedAt = new Date().toISOString();
-        atomicWriteJson(file, ws);
-    });
-
-    const merged = loadMergedWorkstream(root, targetSlug);
-    atomicWriteText(join(dir, "BRIEF.md"), renderBriefMarkdown(merged));
-    return merged;
+    return withFileLock(
+        lock,
+        async () => {
+            const ws = readJsonOrNull(file);
+            if (!ws) {
+                throw new Error(`Workstream '${targetSlug}' does not exist.`);
+            }
+            const mergedSnapshot = loadMergedWorkstream(root, targetSlug);
+            await mutate(ws, dir, mergedSnapshot);
+            ws.updatedAt = new Date().toISOString();
+            atomicWriteJson(file, ws);
+            return refreshBriefInLock(root, targetSlug, ws, "workstream");
+        },
+        { timeoutMs: lockTimeoutMs },
+    );
 }
 
 export async function getWorkstream({ cwd = process.cwd(), slug } = {}) {
-    const { root } = await resolveStoreRoot(cwd);
-    const targetSlug = slug || readActiveSlug(root);
+    const { root } = await resolveStoreRoot(cwd, { create: false });
+    const targetSlug = slug ? assertValidSlug(slug, "workstream slug") : readActiveSlug(root);
     if (!targetSlug) return null;
     return loadMergedWorkstream(root, targetSlug);
 }
 
 export async function listWorkstreams({ cwd = process.cwd() } = {}) {
-    const { root } = await resolveStoreRoot(cwd);
+    const { root } = await resolveStoreRoot(cwd, { create: false });
     const activeSlug = readActiveSlug(root);
     const wsRoot = join(root, "workstreams");
     if (!existsSync(wsRoot)) return { activeSlug, workstreams: [] };
@@ -503,68 +589,154 @@ export async function recordLearnSession({ cwd = process.cwd(), slug, learnSessi
 }
 
 export function validateAcyclicSlices(slices = []) {
-    const ids = new Set();
-    for (const s of slices) {
-        assertValidSlug(s.sliceId, "sliceId");
-        if (ids.has(s.sliceId)) {
-            throw new Error(`Duplicate sliceId '${s.sliceId}'.`);
-        }
-        ids.add(s.sliceId);
-    }
-    for (const s of slices) {
-        for (const dep of s.dependsOn || []) {
-            if (!ids.has(dep)) {
-                throw new Error(`Slice '${s.sliceId}' depends on unknown slice '${dep}'.`);
-            }
-        }
-    }
-    const visiting = new Set();
-    const visited = new Set();
-    const byId = new Map(slices.map((s) => [s.sliceId, s]));
-
-    const visit = (id) => {
-        if (visited.has(id)) return;
-        if (visiting.has(id)) {
-            throw new Error(`Cycle detected in slice dependencies involving '${id}'.`);
-        }
-        visiting.add(id);
-        for (const dep of byId.get(id)?.dependsOn || []) visit(dep);
-        visiting.delete(id);
-        visited.add(id);
-    };
-    for (const id of ids) visit(id);
+    validateSliceGraph(slices);
 }
 
-function areDependentEitherWay(slices, idA, idB) {
-    const byId = new Map(slices.map((s) => [s.sliceId, s]));
-    const reaches = (start, goal, seen = new Set()) => {
-        if (start === goal) return true;
-        if (seen.has(start)) return false;
-        seen.add(start);
-        for (const dep of byId.get(start)?.dependsOn || []) {
-            if (reaches(dep, goal, seen)) return true;
+function normalizeExclusiveResources(raw, sliceId) {
+    if (raw === undefined) return [];
+    if (!Array.isArray(raw)) {
+        throw new Error(`Invalid exclusiveResources for slice '${sliceId}': expected an array.`);
+    }
+    const seen = new Set();
+    const result = [];
+    for (const item of raw) {
+        if (typeof item !== "string" || !item.trim()) {
+            throw new Error(
+                `Invalid exclusiveResources entry for slice '${sliceId}': expected nonempty strings.`,
+            );
         }
-        return false;
-    };
-    return reaches(idA, idB) || reaches(idB, idA);
-}
-
-function validateParallelFileFencing(slices = []) {
-    for (let i = 0; i < slices.length; i++) {
-        for (let j = i + 1; j < slices.length; j++) {
-            const a = slices[i];
-            const b = slices[j];
-            if (areDependentEitherWay(slices, a.sliceId, b.sliceId)) continue;
-            const globsA = new Set([...(a.ownedGlobs || []), ...(a.files || [])]);
-            for (const g of [...(b.ownedGlobs || []), ...(b.files || [])]) {
-                if (globsA.has(g)) {
-                    throw new Error(
-                        `Parallel slices '${a.sliceId}' and '${b.sliceId}' both claim '${g}' without a dependsOn edge. Add a dependsOn edge or make their file globs disjoint.`,
-                    );
-                }
-            }
+        const trimmed = item.trim();
+        if (!seen.has(trimmed)) {
+            seen.add(trimmed);
+            result.push(trimmed);
         }
     }
+    return result;
+}
+
+function sameMembers(left = [], right = []) {
+    if (left.length !== right.length) return false;
+    const sortedLeft = [...left].sort();
+    const sortedRight = [...right].sort();
+    return sortedLeft.every((value, idx) => value === sortedRight[idx]);
+}
+
+function matchExternalPr(prs, sliceId, attemptId) {
+    if (!prs || typeof prs !== "object") return null;
+    const candidate = (attemptId ? prs[attemptId] : null) ?? prs[sliceId];
+    if (!candidate || typeof candidate !== "object") return null;
+    if (candidate.attemptId != null && candidate.attemptId !== attemptId) return null;
+    if (candidate.sliceId != null && candidate.sliceId !== sliceId) return null;
+    return candidate;
+}
+
+function toFrontierObservations(ws, gitObs = {}, externalObservations = {}) {
+    const rawSlices = gitObs?.slices ?? gitObs ?? {};
+    const adaptedSlices = {};
+    for (const { sliceId } of ws.strategy?.slices ?? []) {
+        const rawRec = ws.sliceRecords?.[sliceId];
+        const rec = rawRec && !rawRec.malformed
+            ? normalizeRecord({ sliceId, ...rawRec })
+            : normalizeRecord({ sliceId });
+        const local = rawSlices?.[sliceId];
+        const forge = matchExternalPr(externalObservations?.prs, sliceId, rec.attempt?.id);
+        if (!local && !forge) continue;
+
+        const hasRecordedTarget = Boolean(
+            rec.attempt?.baseBranch || rec.targetBranch || rawRec?.baseBranch,
+        );
+        let targetBranch = local?.targetBranch ?? null;
+        if (!hasRecordedTarget && !forge?.targetBranch) {
+            targetBranch = null;
+        } else if (forge?.targetBranch && (!rec.targetBranch || forge.targetBranch !== rec.targetBranch)) {
+            targetBranch = forge.targetBranch;
+        }
+
+        let baseSha = local?.baseSha ?? null;
+        if (forge?.baseSha && (!rec.baseSha || forge.baseSha !== rec.baseSha)) {
+            baseSha = forge.baseSha;
+        }
+
+        let headSha = local?.headSha ?? null;
+        if (forge?.headSha && (!rec.headSha || forge.headSha !== rec.headSha)) {
+            headSha = forge.headSha;
+        }
+
+        const adapted = {
+            ...(local || {}),
+            targetBranch,
+            baseSha,
+            headSha,
+        };
+        if (forge && ["none", "open", "closed", "merged"].includes(forge.status)) {
+            adapted.pr = forge.status === "closed" ? "none" : forge.status;
+        }
+        if (forge?.landedSha !== undefined) {
+            adapted.landedSha = forge.landedSha;
+        }
+        adaptedSlices[sliceId] = adapted;
+    }
+    return {
+        baseSha: gitObs?.baseSha ?? null,
+        slices: adaptedSlices,
+    };
+}
+
+function splitReconcileObservations(observations, externalObservations) {
+    if (externalObservations !== undefined) {
+        return {
+            gitObservations: observations,
+            external: externalObservations || {},
+        };
+    }
+    if (!observations || typeof observations !== "object") {
+        return { gitObservations: undefined, external: {} };
+    }
+    const looksLikeGit =
+        "slices" in observations ||
+        "baseSha" in observations ||
+        "unmatchedWorktrees" in observations;
+    const hasExternal = "prs" in observations || "sessions" in observations;
+    if (looksLikeGit) {
+        return {
+            gitObservations: observations,
+            external: hasExternal
+                ? { prs: observations.prs, sessions: observations.sessions }
+                : {},
+        };
+    }
+    if (hasExternal) {
+        return {
+            gitObservations: undefined,
+            external: observations,
+        };
+    }
+    return { gitObservations: observations, external: {} };
+}
+
+async function observeLiveGit(cwd, ws) {
+    const viewRecords = {};
+    for (const [sliceId, rec] of Object.entries(ws.sliceRecords || {})) {
+        if (rec && !rec.malformed && rec.targetBranch && rec.attempt && rec.attempt.baseBranch !== rec.targetBranch) {
+            viewRecords[sliceId] = {
+                ...rec,
+                attempt: { ...rec.attempt, baseBranch: rec.targetBranch },
+            };
+        } else {
+            viewRecords[sliceId] = rec;
+        }
+    }
+    return observeGit({ cwd, ws: { ...ws, sliceRecords: viewRecords } });
+}
+
+async function isGitAncestor(cwd, ancestorSha, descendantSha) {
+    if (!isValidGitOid(ancestorSha) || !isValidGitOid(descendantSha)) return false;
+    const res = await runCommand(
+        "git",
+        ["--no-optional-locks", "--no-lazy-fetch", "merge-base", "--is-ancestor", ancestorSha, descendantSha],
+        { cwd },
+    );
+    return res.ok;
 }
 
 export async function setPrStrategy({
@@ -573,154 +745,205 @@ export async function setPrStrategy({
     strategy,
     rationale,
     estimatedPrs,
-    spikeHypotheses = [],
-    slices = [],
-}) {
-    if (!PR_STRATEGIES.includes(strategy)) {
+    maxConcurrentWorkers,
+    profile,
+    learn,
+    spikeHypotheses,
+    slices,
+    lockTimeoutMs,
+} = {}) {
+    if (strategy !== undefined && !PR_STRATEGIES.includes(strategy)) {
         throw new Error(
             `Unknown strategy '${strategy}'. Expected one of: ${PR_STRATEGIES.join(", ")}.`,
         );
     }
-    if (!rationale?.trim()) {
+    if (rationale !== undefined && (typeof rationale !== "string" || !rationale.trim())) {
         throw new Error("A concise 'rationale' is required when locking a PR strategy.");
     }
-    validateAcyclicSlices(slices);
-    validateParallelFileFencing(slices);
+    if (
+        estimatedPrs !== undefined &&
+        (!Number.isSafeInteger(estimatedPrs) || estimatedPrs < 1)
+    ) {
+        throw new Error("Invalid 'estimatedPrs': expected a positive integer.");
+    }
+    if (
+        maxConcurrentWorkers !== undefined &&
+        (!Number.isSafeInteger(maxConcurrentWorkers) || maxConcurrentWorkers < 1)
+    ) {
+        throw new Error("Invalid 'maxConcurrentWorkers': expected a positive integer.");
+    }
+    if (profile !== undefined && !WORKFLOW_PROFILES.includes(profile)) {
+        throw new Error(
+            `Unknown workflow profile '${profile}'. Expected one of: ${WORKFLOW_PROFILES.join(", ")}.`,
+        );
+    }
+    if (learn !== undefined && typeof learn !== "boolean") {
+        throw new Error("Invalid 'learn': expected a boolean.");
+    }
+    if (slices !== undefined && !Array.isArray(slices)) {
+        throw new Error("Invalid 'slices': expected an array.");
+    }
+    if (spikeHypotheses !== undefined && !Array.isArray(spikeHypotheses)) {
+        throw new Error("Invalid 'spikeHypotheses': expected an array.");
+    }
 
     return mutateWorkstream({
         cwd,
         slug,
-        mutate(ws) {
+        lockTimeoutMs,
+        mutate(ws, _dir, mergedSnapshot) {
+            const prevStrategy = ws.strategy || {};
+            const selectedStrategy = strategy !== undefined ? strategy : prevStrategy.selected;
+            if (!PR_STRATEGIES.includes(selectedStrategy)) {
+                throw new Error(
+                    `Unknown strategy '${selectedStrategy}'. Expected one of: ${PR_STRATEGIES.join(", ")}.`,
+                );
+            }
+            const effectiveRationale =
+                rationale !== undefined ? rationale.trim() : String(prevStrategy.rationale || "").trim();
+            if (!effectiveRationale) {
+                throw new Error("A concise 'rationale' is required when locking a PR strategy.");
+            }
+
             const openProductQuestions = (ws.openQuestions || []).filter(
                 (q) => q.status === "open" && q.kind === "product",
             );
-            if (strategy !== "spike-then-carve" && openProductQuestions.length > 0) {
+            if (selectedStrategy !== "spike-then-carve" && openProductQuestions.length > 0) {
                 throw new Error(
-                    `Cannot lock production PR strategy '${strategy}' while product decisions remain open: ${openProductQuestions.map((q) => q.id).join(", ")}. Resolve them first (e.g. via /grill-docs auto) or run a spike.`,
+                    `Cannot lock production PR strategy '${selectedStrategy}' while product decisions remain open: ${openProductQuestions.map((q) => q.id).join(", ")}. Resolve them first (e.g. via /grill-docs auto) or run a spike.`,
                 );
             }
+
+            const prevSlices = Array.isArray(prevStrategy.slices) ? prevStrategy.slices : [];
+            if (slices !== undefined) {
+                validateSliceGraph(slices);
+                validateParallelFileFencing(slices);
+            }
+            const nextSlices =
+                slices !== undefined
+                    ? slices.map((s) => {
+                          const advice = adviseSkills({
+                              description: `${s.title || ""} ${s.summary || ""}`,
+                              forge: ws.forge || "github",
+                              stage: "ticket",
+                          });
+                          const autoSkills = advice.ticketPhase.map((item) => item.skill);
+                          return {
+                              ...s,
+                              sliceId: s.sliceId,
+                              title: String(s.title || s.sliceId).trim(),
+                              summary: String(s.summary || "").trim(),
+                              dependsOn: Array.isArray(s.dependsOn) ? [...s.dependsOn] : [],
+                              tddMode: s.tddMode || "mattpocock-seam",
+                              files: Array.isArray(s.files) ? [...s.files] : [],
+                              ownedGlobs: Array.isArray(s.ownedGlobs) ? [...s.ownedGlobs] : [],
+                              exclusiveResources: normalizeExclusiveResources(
+                                  s.exclusiveResources,
+                                  s.sliceId,
+                              ),
+                              exitPredicate:
+                                  String(s.exitPredicate || "").trim() ||
+                                  (Array.isArray(s.verificationCmds) &&
+                                  s.verificationCmds.length > 0
+                                      ? s.verificationCmds.join(" && ")
+                                      : "All targeted tests, typecheck, and 2-axis code-review pass at HEAD"),
+                              recommendedSkills:
+                                  Array.isArray(s.recommendedSkills) &&
+                                  s.recommendedSkills.length > 0
+                                      ? [...s.recommendedSkills]
+                                      : autoSkills,
+                              maxFixRounds:
+                                  Number.isInteger(s.maxFixRounds) && s.maxFixRounds > 0
+                                      ? s.maxFixRounds
+                                      : 2,
+                              verificationCmds: Array.isArray(s.verificationCmds)
+                                  ? [...s.verificationCmds]
+                                  : [],
+                          };
+                      })
+                    : prevSlices;
+
+            const prevSliceMap = new Map(prevSlices.map((s) => [s.sliceId, s]));
+            const nextSliceMap = new Map(nextSlices.map((s) => [s.sliceId, s]));
+            for (const [recordSliceId, rawRec] of Object.entries(
+                mergedSnapshot?.sliceRecords || {},
+            )) {
+                if (!rawRec || rawRec.malformed) continue;
+                const rec = normalizeRecord(rawRec);
+                const isActive = rec.attempt
+                    ? rec.attempt.releasedAt == null
+                    : rec.implementation === "in_progress";
+                if (!isActive) continue;
+                const replacement = nextSliceMap.get(recordSliceId);
+                if (!replacement) {
+                    throw new Error(
+                        `Cannot replace plan: active attempt on slice '${recordSliceId}' would be stranded.`,
+                    );
+                }
+                const previous = prevSliceMap.get(recordSliceId);
+                if (previous && !sameMembers(previous.dependsOn, replacement.dependsOn)) {
+                    throw new Error(
+                        `Cannot replace plan: changing dependencies on active slice '${recordSliceId}' would strand its attempt.`,
+                    );
+                }
+                if (previous && ["files", "ownedGlobs", "exclusiveResources"].some(
+                    key => !sameMembers(previous[key], replacement[key]),
+                )) {
+                    throw new Error(`Cannot change the fence or reservations of active slice '${recordSliceId}'.`);
+                }
+            }
+
+            const effectiveMaxWorkers =
+                maxConcurrentWorkers !== undefined
+                    ? maxConcurrentWorkers
+                    : prevStrategy.maxConcurrentWorkers ?? 2;
+            const effectiveProfile =
+                profile !== undefined ? profile : prevStrategy.profile ?? "standard";
+            const effectiveLearn = learn !== undefined ? learn : prevStrategy.learn ?? false;
+            const effectiveHypotheses =
+                spikeHypotheses !== undefined
+                    ? spikeHypotheses.map((h) => String(h).trim()).filter(Boolean)
+                    : prevStrategy.spikeHypotheses ?? [];
+            const effectiveEstimatedPrs =
+                estimatedPrs !== undefined
+                    ? estimatedPrs
+                    : slices !== undefined
+                      ? nextSlices.length || 1
+                      : prevStrategy.estimatedPrs || nextSlices.length || 1;
+
             ws.strategy = {
-                selected: strategy,
-                rationale: rationale.trim(),
-                estimatedPrs:
-                    Number.isInteger(estimatedPrs) && estimatedPrs > 0
-                        ? estimatedPrs
-                        : slices.length || 1,
-                spikeHypotheses: spikeHypotheses.map((h) => String(h).trim()).filter(Boolean),
-                slices: slices.map((s) => {
-                    const advice = adviseSkills({
-                        description: `${s.title || ""} ${s.summary || ""}`,
-                        forge: ws.forge || "github",
-                        stage: "ticket",
-                    });
-                    const autoSkills = advice.ticketPhase.map((item) => item.skill);
-                    return {
-                        sliceId: s.sliceId,
-                        title: String(s.title || s.sliceId).trim(),
-                        summary: String(s.summary || "").trim(),
-                        dependsOn: Array.isArray(s.dependsOn) ? s.dependsOn : [],
-                        tddMode: s.tddMode || "mattpocock-seam",
-                        files: Array.isArray(s.files) ? s.files : [],
-                        ownedGlobs: Array.isArray(s.ownedGlobs) ? s.ownedGlobs : [],
-                        exitPredicate:
-                            String(s.exitPredicate || "").trim() ||
-                            (Array.isArray(s.verificationCmds) && s.verificationCmds.length > 0
-                                ? s.verificationCmds.join(" && ")
-                                : "All targeted tests, typecheck, and 2-axis code-review pass at HEAD"),
-                        recommendedSkills:
-                            Array.isArray(s.recommendedSkills) && s.recommendedSkills.length > 0
-                                ? s.recommendedSkills
-                                : autoSkills,
-                        maxFixRounds:
-                            Number.isInteger(s.maxFixRounds) && s.maxFixRounds > 0
-                                ? s.maxFixRounds
-                                : 2,
-                        verificationCmds: Array.isArray(s.verificationCmds)
-                            ? s.verificationCmds
-                            : [],
-                    };
-                }),
+                ...prevStrategy,
+                selected: selectedStrategy,
+                rationale: effectiveRationale,
+                estimatedPrs: effectiveEstimatedPrs,
+                maxConcurrentWorkers: effectiveMaxWorkers,
+                profile: effectiveProfile,
+                learn: effectiveLearn,
+                spikeHypotheses: effectiveHypotheses,
+                slices: nextSlices,
             };
-            ws.stage = strategy === "spike-then-carve" && slices.length === 0 ? "spike" : "execute";
+            ws.stage =
+                selectedStrategy === "spike-then-carve" && nextSlices.length === 0
+                    ? "spike"
+                    : "execute";
         },
     });
 }
 
-export async function computeWorkstreamFrontier({ cwd = process.cwd(), slug } = {}) {
-    const ws = await getWorkstream({ cwd, slug });
-    if (!ws) throw new Error("No active workstream.");
+export async function computeWorkstreamFrontier({
+    cwd = process.cwd(),
+    slug,
+    externalObservations,
+} = {}) {
+    const { root, topology } = await resolveStoreRoot(cwd, { create: false });
+    const targetSlug = slug ? assertValidSlug(slug, "workstream slug") : readActiveSlug(root);
+    if (!targetSlug) throw new Error("No active workstream.");
+    const ws = loadMergedWorkstream(root, targetSlug);
+    if (!ws) throw new Error(`Workstream '${targetSlug}' does not exist.`);
 
-    const slices = ws.strategy?.slices || [];
-    const records = ws.sliceRecords || {};
-    const ready = [];
-    const inProgress = [];
-    const completed = [];
-    const blocked = [];
-
-    const isSatisfiedForDownstream = (depId) => {
-        const rec = records[depId];
-        if (!rec) return false;
-        if (rec.state === "merged") return true;
-        if ((rec.state === "pr_open" || rec.state === "verified") && rec.branch) return true;
-        return false;
-    };
-
-    for (const s of slices) {
-        const rec = records[s.sliceId];
-        const state = rec?.state || "planned";
-        if (state === "merged" || state === "pr_open" || state === "verified") {
-            completed.push({
-                sliceId: s.sliceId,
-                title: s.title,
-                state,
-                branch: rec?.branch || null,
-                prUrl: rec?.prUrl || null,
-                childSessionId: rec?.childSessionId || null,
-                staleAfterRebase: Boolean(rec?.checks?.staleAfterRebase),
-            });
-            continue;
-        }
-        if (state === "in_progress") {
-            inProgress.push({
-                sliceId: s.sliceId,
-                title: s.title,
-                childSessionId: rec?.childSessionId || null,
-                worktreePath: rec?.worktreePath || null,
-            });
-            continue;
-        }
-        const unmet = (s.dependsOn || []).filter((dep) => !isSatisfiedForDownstream(dep));
-        if (unmet.length === 0 && state !== "blocked") {
-            const parentDep = s.dependsOn?.length === 1 ? records[s.dependsOn[0]] : null;
-            ready.push({
-                sliceId: s.sliceId,
-                title: s.title,
-                dependsOn: s.dependsOn || [],
-                suggestedBaseBranch: parentDep?.branch || ws.baseBranch || "main",
-                exitPredicate: s.exitPredicate,
-                ownedGlobs: s.ownedGlobs || [],
-            });
-        } else {
-            blocked.push({
-                sliceId: s.sliceId,
-                title: s.title,
-                waitingOn: unmet,
-                state,
-            });
-        }
-    }
-
-    return {
-        workstream: ws.slug,
-        strategy: ws.strategy?.selected || null,
-        forge: ws.forge || "github",
-        learnSessionSpawned: Boolean(ws.learnSessionId),
-        learnSessionId: ws.learnSessionId || null,
-        ready,
-        inProgress,
-        completed,
-        blocked,
-    };
+    const gitObs = topology.isGitRepo ? await observeLiveGit(cwd, ws) : {};
+    const frontierObs = toFrontierObservations(ws, gitObs, externalObservations);
+    return computeFrontier(ws, frontierObs);
 }
 
 export async function recordSpike({
@@ -733,6 +956,7 @@ export async function recordSpike({
     prNumber,
     prUrl,
     findings = [],
+    lockTimeoutMs,
 }) {
     if (baseSha && !isValidGitOid(baseSha)) throw new Error(`Invalid baseSha '${baseSha}'.`);
     if (headSha && !isValidGitOid(headSha)) throw new Error(`Invalid headSha '${headSha}'.`);
@@ -740,6 +964,7 @@ export async function recordSpike({
     return mutateWorkstream({
         cwd,
         slug,
+        lockTimeoutMs,
         mutate(ws) {
             ws.spike = {
                 ...(ws.spike || {}),
@@ -766,72 +991,643 @@ export async function recordSpike({
     });
 }
 
+function sliceRecord(ws, sliceId) {
+    const slice = ws.strategy?.slices?.find(item => item.sliceId === sliceId);
+    if (!slice) throw new Error(`Slice '${sliceId}' is not defined in workstream '${ws.slug}'.`);
+    const record = ws.sliceRecords[sliceId] ?? normalizeRecord({ sliceId });
+    if (record.malformed || record.sliceId !== sliceId) {
+        throw new Error(`Slice '${sliceId}' record is malformed.`);
+    }
+    return { slice, record };
+}
+
+function commitSlice(root, slug, record) {
+    const dir = workstreamDir(root, slug);
+    atomicWriteJson(join(dir, "slices", `${record.sliceId}.json`), record);
+    refreshBriefInLock(root, slug, record, "slice");
+    return record;
+}
+
+export async function claimSlice({
+    cwd = process.cwd(),
+    slug,
+    sliceId,
+    attemptId,
+    expectedRevision,
+    targetBranch,
+    baseSha,
+    adoptLegacy = false,
+    externalObservations,
+    lockTimeoutMs,
+} = {}) {
+    const validSlice = assertValidSlug(sliceId, "sliceId");
+    if (typeof attemptId !== "string" || !attemptId.trim()) {
+        throw new Error("Claim requires a nonempty 'attemptId'.");
+    }
+    const cleanAttemptId = attemptId.trim();
+    if (targetBranch !== undefined) assertValidGitRef(targetBranch, "targetBranch");
+    if (baseSha !== undefined && !isValidGitOid(baseSha)) {
+        throw new Error(`Invalid baseSha '${baseSha}'.`);
+    }
+
+    const { root, topology } = await resolveStoreRoot(cwd);
+    const targetSlug = resolveTargetSlug(root, slug);
+    const dir = workstreamDir(root, targetSlug);
+    const lock = join(dir, "workstream.lock");
+    if (!existsSync(join(dir, "workstream.json"))) {
+        throw new Error(`Workstream '${targetSlug}' does not exist.`);
+    }
+
+    return withFileLock(
+        lock,
+        async () => {
+            const ws = loadMergedWorkstream(root, targetSlug);
+            if (!ws) throw new Error(`Workstream '${targetSlug}' does not exist.`);
+
+            const { slice: plannedSlice, record: prev } = sliceRecord(ws, validSlice);
+            if (prev.pr === "merged") {
+                throw new Error("A merged slice is terminal.");
+            }
+            if (prev.attempt?.id === cleanAttemptId) {
+                return { ...prev, acquired: false };
+            }
+            if (
+                !Number.isSafeInteger(expectedRevision) ||
+                expectedRevision < 0 ||
+                expectedRevision !== prev.revision
+            ) {
+                throw new Error("Missing or stale expectedRevision.");
+            }
+            if (!plannedSlice.files?.length && !plannedSlice.ownedGlobs?.length) {
+                throw new Error(`Slice '${validSlice}' requires an explicit file fence before claiming.`);
+            }
+
+            const hasActiveAttempt = Boolean(prev.attempt && prev.attempt.releasedAt == null);
+            if (adoptLegacy) {
+                if (prev.attempt !== null) {
+                    throw new Error(
+                        `Slice '${validSlice}' already has an attempt record and does not need legacy adoption.`,
+                    );
+                }
+            } else if (hasActiveAttempt || prev.state !== "planned") {
+                throw new Error("Can only claim planned work.");
+            }
+
+            if (Object.values(ws.sliceRecords).some(r => r.sliceId !== validSlice && r.attempt?.id === cleanAttemptId)) {
+                throw new Error("Attempt ID already belongs to another slice.");
+            }
+            validateParallelFileFencing(ws.strategy.slices);
+            const gitObs = topology.isGitRepo ? await observeLiveGit(cwd, ws) : {};
+            const frontierObs = toFrontierObservations(ws, gitObs, externalObservations);
+            if (adoptLegacy) {
+                if (!ws.sliceRecords[validSlice]) throw new Error("No legacy record to adopt.");
+                ws.sliceRecords[validSlice] = { sliceId: validSlice, revision: prev.revision };
+            }
+            const frontier = computeFrontier(ws, frontierObs);
+            const ready = frontier.ready.find(item => item.sliceId === validSlice);
+            if (!ready) {
+                const reason = frontier.blocked.find(item => item.sliceId === validSlice)?.reason;
+                throw new Error(`Slice '${validSlice}' is not ready to claim (reason: ${reason ?? "unknown"}).`);
+            }
+            const now = new Date().toISOString();
+            const { record } = transition(
+                adoptLegacy ? ws.sliceRecords[validSlice] : prev,
+                { type: "claim", attemptId: cleanAttemptId, expectedRevision, targetBranch, baseSha },
+                { targetBranch: ready.suggestedBaseBranch, baseSha: ready.baseSha, now },
+            );
+            const committed = normalizeRecord({
+                ...prev,
+                ...record,
+                checks: prev.checks,
+                pr: prev.pr,
+                implementation: prev.implementation === "blocked" ? "blocked" : "in_progress",
+                updatedAt: now,
+            });
+            commitSlice(root, targetSlug, committed);
+            return { ...committed, acquired: true };
+        },
+        { timeoutMs: lockTimeoutMs },
+    );
+}
+
+export async function releaseSlice({
+    cwd = process.cwd(),
+    slug,
+    sliceId,
+    attemptId,
+    expectedRevision,
+    reason,
+    spawnFailed,
+    workerStopped,
+    notes,
+    lockTimeoutMs,
+} = {}) {
+    const validSlice = assertValidSlug(sliceId, "sliceId");
+    const { root } = await resolveStoreRoot(cwd);
+    const targetSlug = resolveTargetSlug(root, slug);
+    const dir = workstreamDir(root, targetSlug);
+    const lock = join(dir, "workstream.lock");
+    if (!existsSync(join(dir, "workstream.json"))) {
+        throw new Error(`Workstream '${targetSlug}' does not exist.`);
+    }
+
+    const resolvedSpawnFailed =
+        spawnFailed !== undefined
+            ? spawnFailed === true
+            : reason === "spawn_failed" || reason === "failed_launch";
+    const resolvedWorkerStopped =
+        workerStopped !== undefined
+            ? workerStopped === true
+            : reason === "worker_stopped" || reason === "stopped";
+
+    return withFileLock(
+        lock,
+        async () => {
+            const ws = loadMergedWorkstream(root, targetSlug);
+            if (!ws) throw new Error(`Workstream '${targetSlug}' does not exist.`);
+
+            const { record } = sliceRecord(ws, validSlice);
+            const now = new Date().toISOString();
+            const released = transition(
+                record,
+                {
+                    type: "release",
+                    attemptId,
+                    expectedRevision,
+                    ...(notes !== undefined ? { notes } : {}),
+                },
+                {
+                    spawnFailed: resolvedSpawnFailed,
+                    workerStopped: resolvedWorkerStopped,
+                    now,
+                },
+            );
+            const committed = {
+                ...released,
+                attempt:
+                    typeof reason === "string" && reason.trim()
+                        ? { ...released.attempt, releaseReason: reason.trim() }
+                        : released.attempt,
+                updatedAt: now,
+            };
+
+            return commitSlice(root, targetSlug, committed);
+        },
+        { timeoutMs: lockTimeoutMs },
+    );
+}
+
+const VALID_UPDATE_STATES = new Set([
+    "planned",
+    "in_progress",
+    "blocked",
+    "pr_open",
+    "verified",
+    "merged",
+]);
+const VALID_PR_STATUSES = new Set(["open", "closed", "merged", "none"]);
+
 export async function updateSliceStatus({
     cwd = process.cwd(),
     slug,
     sliceId,
+    attemptId,
+    expectedRevision,
     branch,
     worktreePath,
     childSessionId,
+    targetBranch,
     baseSha,
     headSha,
+    landedSha,
     prNumber,
     prUrl,
+    prStatus,
+    workerFinished,
+    coordinator = false,
     state,
     checks,
+    carveRequired,
     notes,
-}) {
-    const { root } = await resolveStoreRoot(cwd);
-    const targetSlug = slug || readActiveSlug(root);
-    if (!targetSlug) throw new Error("No active workstream.");
+    lockTimeoutMs,
+} = {}) {
     const validSlice = assertValidSlug(sliceId, "sliceId");
-    if (baseSha && !isValidGitOid(baseSha)) throw new Error(`Invalid baseSha '${baseSha}'.`);
-    if (headSha && !isValidGitOid(headSha)) throw new Error(`Invalid headSha '${headSha}'.`);
+    if (baseSha !== undefined && baseSha !== null && !isValidGitOid(baseSha)) {
+        throw new Error(`Invalid baseSha '${baseSha}'.`);
+    }
+    if (headSha !== undefined && headSha !== null && !isValidGitOid(headSha)) {
+        throw new Error(`Invalid headSha '${headSha}'.`);
+    }
+    if (landedSha !== undefined && landedSha !== null && !isValidGitOid(landedSha)) {
+        throw new Error(`Invalid landedSha '${landedSha}'.`);
+    }
+    if (targetBranch !== undefined && targetBranch !== null) {
+        assertValidGitRef(targetBranch, "targetBranch");
+    }
+    if (branch !== undefined && branch !== null) {
+        assertValidGitRef(branch, "branch");
+    }
+    if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) {
+        throw new Error("Missing or stale expectedRevision.");
+    }
+    if (state !== undefined && !VALID_UPDATE_STATES.has(state)) {
+        throw new Error(`Invalid slice state '${state}'.`);
+    }
+    if (state === "planned") {
+        throw new Error("Use releaseSlice with confirmed spawnFailed to return unstarted work to planned.");
+    }
+    if (prStatus !== undefined && !VALID_PR_STATUSES.has(prStatus)) {
+        throw new Error(`Invalid prStatus '${prStatus}'.`);
+    }
+    if (
+        (prStatus === "merged" && state !== undefined && state !== "merged") ||
+        (state === "merged" && prStatus !== undefined && prStatus !== "merged") ||
+        (state === "pr_open" && prStatus !== undefined && prStatus !== "open")
+    ) {
+        throw new Error(`Conflicting state '${state}' and prStatus '${prStatus}'.`);
+    }
 
+    const effectivePrStatus =
+        prStatus ?? (state === "merged" ? "merged" : state === "pr_open" ? "open" : undefined);
+    const wantsVerify = state === "verified" || checks !== undefined;
+    const wantsMerge = effectivePrStatus === "merged";
+    const wantsFinish = workerFinished === true;
+    const wantsBlock = state === "blocked";
+    const wantsResume = state === "in_progress";
+
+    const { root, topology } = await resolveStoreRoot(cwd);
+    const targetSlug = resolveTargetSlug(root, slug);
     const dir = workstreamDir(root, targetSlug);
+    const lock = join(dir, "workstream.lock");
     if (!existsSync(join(dir, "workstream.json"))) {
         throw new Error(`Workstream '${targetSlug}' does not exist.`);
     }
-    const sliceFile = join(dir, "slices", `${validSlice}.json`);
-    const prev = readJsonOrNull(sliceFile) || { sliceId: validSlice };
 
-    const nextBaseSha = baseSha || prev.baseSha || null;
-    const nextHeadSha = headSha || prev.headSha || null;
-    const shaChanged =
-        Boolean(prev.headSha && nextHeadSha && prev.headSha !== nextHeadSha) ||
-        Boolean(prev.baseSha && nextBaseSha && prev.baseSha !== nextBaseSha);
-
-    const effectiveChecks = checks
-        ? {
-              ...checks,
-              verifiedBaseSha: nextBaseSha,
-              verifiedHeadSha: nextHeadSha,
-              staleAfterRebase: false,
-          }
-        : shaChanged && prev.checks
-          ? { ...prev.checks, staleAfterRebase: true }
-          : prev.checks || null;
-
-    const updated = {
-        ...prev,
-        sliceId: validSlice,
-        branch: branch ?? prev.branch ?? null,
-        worktreePath: worktreePath ?? prev.worktreePath ?? null,
-        childSessionId: childSessionId ?? prev.childSessionId ?? null,
-        baseSha: nextBaseSha,
-        headSha: nextHeadSha,
-        prNumber: prNumber ?? prev.prNumber ?? null,
-        prUrl: prUrl ?? prev.prUrl ?? null,
-        state: state || prev.state || "in_progress",
-        checks: effectiveChecks,
-        notes: notes ?? prev.notes ?? null,
-        updatedAt: new Date().toISOString(),
+    const candidate = { branch, worktreePath, targetBranch, landedSha };
+    const observeCandidate = async (ws, record, recheck = false) => {
+        const updated = { ...record };
+        for (const [key, value] of Object.entries(candidate)) {
+            if (value !== undefined) updated[key] = value;
+        }
+        let strategy = ws.strategy;
+        if (recheck) {
+            const graph = new Map(strategy.slices.map(slice => [slice.sliceId, slice]));
+            const required = new Set([validSlice]);
+            for (const id of required) {
+                for (const parent of graph.get(id).dependsOn ?? []) required.add(parent);
+            }
+            strategy = { ...strategy, slices: strategy.slices.filter(slice => required.has(slice.sliceId)) };
+        }
+        return observeLiveGit(cwd, {
+            ...ws, strategy, sliceRecords: { ...ws.sliceRecords, [validSlice]: updated },
+        });
     };
-    atomicWriteJson(sliceFile, updated);
+    const planSnapshot = ws => JSON.stringify([ws.baseBranch, ws.strategy, ws.carveSummary]);
+    let auditedFence = null;
+    let observedPlan;
+    if (wantsVerify || wantsMerge) {
+        const preWs = loadMergedWorkstream(root, targetSlug);
+        if (!preWs) throw new Error(`Workstream '${targetSlug}' does not exist.`);
+        const { slice: preSlice, record: preRec } = sliceRecord(preWs, validSlice);
+        observedPlan = planSnapshot(preWs);
+        if (preRec.pr === "merged") throw new Error("A merged slice is terminal.");
+        if (expectedRevision !== preRec.revision) {
+            throw new Error("Missing or stale expectedRevision.");
+        }
+        const preActive = Boolean(preRec.attempt && preRec.attempt.releasedAt == null);
+        if (preActive ? !attemptId || attemptId !== preRec.attempt.id : attemptId != null) {
+            throw new Error("Missing or superseded attemptId.");
+        }
 
-    const merged = loadMergedWorkstream(root, targetSlug);
-    atomicWriteText(join(dir, "BRIEF.md"), renderBriefMarkdown(merged));
-    return updated;
+        const purportsPassing =
+            checks?.testsPassed === true &&
+            checks?.codeReviewClean === true &&
+            checks?.fenceClean !== false;
+        if (!topology.isGitRepo) throw new Error("Verification and landing require a Git repository.");
+        const preObs = await observeCandidate(preWs, preRec);
+        if (purportsPassing) {
+            if (!baseSha || !headSha) throw new Error("Verification requires explicit baseSha and headSha.");
+            const preObsSlice = preObs.slices?.[validSlice];
+            if (!preObsSlice || preObsSlice.problems?.length) {
+                throw new Error(
+                    `Cannot audit slice '${validSlice}' with unresolved checkout/ref problems: ${(preObsSlice?.problems || ["unknown"]).join(", ")}.`,
+                );
+            }
+            if (!preObsSlice.worktreePath) {
+                throw new Error(
+                    `Cannot audit slice '${validSlice}': no active checked-out worktree found for branch.`,
+                );
+            }
+            const auditResult = await auditFence({
+                cwd: preObsSlice.worktreePath,
+                slice: preSlice,
+                baseSha,
+                headSha,
+            });
+            if (auditResult.outside.length > 0) {
+                throw new Error(
+                    `Fence audit failed for slice '${validSlice}': paths outside fence: ${auditResult.outside.join(", ")}.`,
+                );
+            }
+            auditedFence = preObsSlice;
+        }
+    }
+
+    return withFileLock(
+        lock,
+        async () => {
+            const ws = loadMergedWorkstream(root, targetSlug);
+            if (!ws) throw new Error(`Workstream '${targetSlug}' does not exist.`);
+
+            const { slice: plannedSlice, record: prev } = sliceRecord(ws, validSlice);
+            if (expectedRevision !== prev.revision) {
+                throw new Error("Missing or stale expectedRevision.");
+            }
+
+            if (observedPlan && observedPlan !== planSnapshot(ws)) {
+                throw new Error("Plan changed during verification. Refresh and retry.");
+            }
+
+            let liveObs = null;
+            let liveSlice = null;
+            let effectiveCarveRequired = false;
+            if (wantsVerify || wantsMerge) {
+                effectiveCarveRequired = carveRequired === true || prev.carveRequired === true ||
+                    ws.carveSummary?.plannedSlices.includes(validSlice);
+                liveObs = await observeCandidate(ws, prev, true);
+                liveSlice = liveObs.slices[validSlice];
+            }
+
+            if (auditedFence) {
+                const resolved = resolveSliceBase(ws, plannedSlice, liveObs);
+                if (
+                    !liveSlice ||
+                    liveSlice.problems?.length ||
+                    liveSlice.dirty !== false ||
+                    liveSlice.worktreePath !== auditedFence.worktreePath ||
+                    liveSlice.branch !== auditedFence.branch ||
+                    auditedFence.baseSha !== baseSha || auditedFence.headSha !== headSha ||
+                    liveSlice.baseSha !== baseSha || liveSlice.headSha !== headSha ||
+                    resolved.branch !== liveSlice.targetBranch || resolved.baseSha !== baseSha
+                ) {
+                    throw new Error(
+                        `Live refs or worker cleanliness changed during verification audit for slice '${validSlice}'; rerun verification.`,
+                    );
+                }
+            }
+
+            const now = new Date().toISOString();
+            const commonFields = {
+                branch, worktreePath, childSessionId, prNumber, prUrl, notes, targetBranch, baseSha, headSha,
+            };
+            let current = prev;
+            let stepCount = 0;
+
+            const applyStep = (type, extraEvent = {}, extraEvidence = {}) => {
+                const isFirst = stepCount === 0;
+                const activeNow = Boolean(current.attempt && current.attempt.releasedAt == null);
+                const stepAttemptId = isFirst
+                    ? attemptId
+                    : activeNow
+                      ? current.attempt.id
+                      : undefined;
+                const stepExpectedRevision = isFirst ? expectedRevision : current.revision;
+                current = transition(
+                    current,
+                    {
+                        type,
+                        expectedRevision: stepExpectedRevision,
+                        ...(stepAttemptId !== undefined ? { attemptId: stepAttemptId } : {}),
+                        ...extraEvent,
+                    },
+                    {
+                        now,
+                        coordinator: coordinator === true,
+                        ...extraEvidence,
+                    },
+                );
+                stepCount++;
+            };
+
+            const buildMergeEvidence = async () => {
+                const currentNorm = normalizeRecord(current);
+                const baseStillMatches =
+                    liveSlice.baseSha === currentNorm.baseSha ||
+                    (liveSlice.landingConfirmed === true &&
+                        (await isGitAncestor(cwd, currentNorm.baseSha, landedSha)));
+                const landedHead = !liveSlice.headSha && liveSlice.landingConfirmed === true &&
+                    await isGitAncestor(cwd, currentNorm.headSha, landedSha);
+                return {
+                    targetBranch: ws.baseBranch,
+                    baseSha: baseStillMatches ? currentNorm.baseSha : liveSlice.baseSha,
+                    headSha: landedHead ? currentNorm.headSha : liveSlice.headSha,
+                    dirty: liveSlice.dirty,
+                    landingConfirmed: liveSlice.landingConfirmed === true && landedSha !== currentNorm.baseSha,
+                    landedSha: liveSlice.landingConfirmed === true ? landedSha : undefined,
+                    carveRequired: effectiveCarveRequired,
+                };
+            };
+
+            const steps = [];
+            if (wantsVerify) {
+                steps.push([state === "verified" ? "verify" : "update", {
+                    targetBranch: targetBranch ?? prev.targetBranch,
+                    checks: { ...checks, fenceClean: auditedFence !== null },
+                }, { ...liveSlice, carveRequired: effectiveCarveRequired }]);
+            }
+            if (wantsBlock) steps.push(["block"]);
+            if (wantsResume && prev.implementation === "blocked") steps.push(["resume"]);
+            if (effectivePrStatus === "open") steps.push(["pr_open"]);
+            if (["closed", "none"].includes(effectivePrStatus)) steps.push(["pr_close"]);
+            if (wantsFinish) steps.push(["finish"]);
+            if (!steps.length && !wantsMerge) steps.push(["update"]);
+            for (const [type, fields, evidence] of steps) {
+                applyStep(type, { ...(stepCount ? {} : commonFields), ...fields }, evidence);
+            }
+            if (wantsMerge) {
+                applyStep("merge", { ...(stepCount ? {} : commonFields), landedSha }, await buildMergeEvidence());
+            }
+            const committed = {
+                ...current,
+                revision: prev.revision + 1,
+                updatedAt: now,
+            };
+
+            return commitSlice(root, targetSlug, committed);
+        },
+        { timeoutMs: lockTimeoutMs },
+    );
+}
+
+export async function reconcileWorkstream({
+    cwd = process.cwd(),
+    slug,
+    observations,
+    externalObservations,
+    apply = false,
+    expectedRevisions,
+    lockTimeoutMs,
+} = {}) {
+    const { root, topology } = await resolveStoreRoot(cwd, { create: false });
+    const targetSlug = slug ? assertValidSlug(slug, "workstream slug") : readActiveSlug(root);
+    if (!targetSlug) throw new Error("No active workstream.");
+    const preWs = loadMergedWorkstream(root, targetSlug);
+    if (!preWs) throw new Error(`Workstream '${targetSlug}' does not exist.`);
+
+    const { gitObservations: providedGitObs, external } = splitReconcileObservations(
+        observations,
+        externalObservations,
+    );
+    const gitObs =
+        providedGitObs !== undefined
+            ? providedGitObs
+            : topology.isGitRepo
+              ? await observeLiveGit(cwd, preWs)
+              : { baseSha: null, slices: {}, unmatchedWorktrees: [] };
+
+    if (apply !== true) {
+        return reconcile(preWs, gitObs, external);
+    }
+
+    const report = reconcile(preWs, gitObs, external);
+    const dir = workstreamDir(root, targetSlug);
+    const lock = join(dir, "workstream.lock");
+
+    return withFileLock(
+        lock,
+        async () => {
+            const ws = loadMergedWorkstream(root, targetSlug);
+            if (!ws) throw new Error(`Workstream '${targetSlug}' does not exist.`);
+
+            if (ws.baseBranch !== preWs.baseBranch || JSON.stringify(ws.strategy) !== JSON.stringify(preWs.strategy)) {
+                throw new Error("Plan changed during reconciliation. Refresh and retry.");
+            }
+            for (const { sliceId } of ws.strategy?.slices ?? []) {
+                const actual = ws.sliceRecords[sliceId]?.revision ?? 0;
+                const snapshot = preWs.sliceRecords[sliceId]?.revision ?? 0;
+                const observed = gitObs.slices?.[sliceId];
+                const expected = expectedRevisions?.[sliceId] ?? observed?.expectedRevision ?? observed?.revision ?? snapshot;
+                if (snapshot !== actual || expected !== actual) {
+                    throw new Error(`Stale revision for slice '${sliceId}': expected ${expected}, found ${actual}.`);
+                }
+            }
+
+            const ambiguousFinding = report.findings.find(
+                (f) => f.code === "confirm_worker" && f.observed === "ambiguous",
+            );
+            if (ambiguousFinding) {
+                throw new Error(
+                    `Cannot apply reconciliation: ambiguous worker match for slice '${ambiguousFinding.sliceId}'.`,
+                );
+            }
+
+            const bySlice = new Map();
+            for (const finding of report.findings) {
+                if (!finding.sliceId) continue;
+                if (!bySlice.has(finding.sliceId)) bySlice.set(finding.sliceId, []);
+                bySlice.get(finding.sliceId).push(finding);
+            }
+
+            const pendingWrites = [];
+            const skipped = [];
+            const now = new Date().toISOString();
+
+            for (const { sliceId } of ws.strategy?.slices ?? []) {
+                const sliceFindings = bySlice.get(sliceId) || [];
+                if (!sliceFindings.length) continue;
+
+                const prev = ws.sliceRecords[sliceId];
+                if (!prev || prev.malformed || prev.sliceId !== sliceId) {
+                    skipped.push({ sliceId, reason: "malformed" });
+                    continue;
+                }
+                const actionable = sliceFindings.filter((f) =>
+                    ["attach_session", "verdict_drift"].includes(f.code),
+                );
+                if (!actionable.length) continue;
+
+                let current = prev;
+                const actions = [];
+
+                for (const finding of actionable) {
+                    const active = Boolean(current.attempt && current.attempt.releasedAt == null);
+                    if (finding.code === "attach_session") {
+                        if (!active || current.childSessionId === finding.observed) continue;
+                        if (Object.values(ws.sliceRecords).some(other =>
+                            other !== prev && (other.attempt?.id === prev.attempt.id ||
+                                other.childSessionId === finding.observed)) ||
+                            pendingWrites.some(row => row.committed.childSessionId === finding.observed)) {
+                            throw new Error(`Cannot apply reconciliation: ambiguous worker match for slice '${sliceId}'.`);
+                        }
+                        current = transition(
+                            current,
+                            {
+                                type: "attach",
+                                attemptId: current.attempt.id,
+                                expectedRevision: current.revision,
+                                childSessionId: finding.observed,
+                            },
+                            { now },
+                        );
+                        actions.push("attach_session");
+                    } else if (finding.code === "verdict_drift") {
+                        const norm = normalizeRecord(current);
+                        if (norm.verification === "stale" && norm.checks.staleAfterRebase === true) {
+                            continue;
+                        }
+                        if (!norm.attempt) {
+                            skipped.push({ sliceId, reason: "legacy_unclaimed" });
+                            continue;
+                        }
+                        if (!active && norm.implementation !== "done") {
+                            skipped.push({ sliceId, reason: "no_active_attempt" });
+                            continue;
+                        }
+                        current = transition(
+                            current,
+                            {
+                                type: "invalidate",
+                                ...(active ? { attemptId: current.attempt.id } : {}),
+                                expectedRevision: current.revision,
+                            },
+                            { now },
+                        );
+                        actions.push("verdict_drift");
+                    }
+                }
+
+                if (!actions.length) {
+                    skipped.push({ sliceId, reason: "unchanged" });
+                    continue;
+                }
+
+                const committed = {
+                    ...current,
+                    revision: prev.revision + 1,
+                    updatedAt: now,
+                };
+                pendingWrites.push({ sliceId, actions, committed });
+            }
+
+            const applied = [];
+            for (const { sliceId, actions, committed } of pendingWrites) {
+                atomicWriteJson(join(dir, "slices", `${sliceId}.json`), committed);
+                applied.push({ sliceId, actions, revision: committed.revision });
+            }
+
+            if (applied.length > 0) {
+                refreshBriefInLock(root, targetSlug, applied, "reconcile");
+            }
+
+            return {
+                workstream: report.workstream,
+                findings: report.findings,
+                applied,
+                skipped,
+            };
+        },
+        { timeoutMs: lockTimeoutMs },
+    );
 }
 
 export async function buildHandoffPacket({
@@ -840,8 +1636,8 @@ export async function buildHandoffPacket({
     target = "overview",
     sliceId,
 } = {}) {
-    const { root } = await resolveStoreRoot(cwd);
-    const targetSlug = slug || readActiveSlug(root);
+    const { root } = await resolveStoreRoot(cwd, { create: false });
+    const targetSlug = slug ? assertValidSlug(slug, "workstream slug") : readActiveSlug(root);
     if (!targetSlug) throw new Error("No active workstream.");
     const ws = loadMergedWorkstream(root, targetSlug);
     if (!ws) throw new Error(`Workstream '${targetSlug}' not found.`);
@@ -960,16 +1756,32 @@ export async function buildHandoffPacket({
         }
         lines.push(`## Ticket Assignment — \`${plannedSlice.sliceId}\`: ${plannedSlice.title}`, "");
         if (plannedSlice.summary) lines.push(plannedSlice.summary, "");
+        const record = ws.sliceRecords[sliceId];
+        if (record?.attempt && record.attempt.releasedAt == null) {
+            lines.push(
+                `- **Attempt**: \`${record.attempt.id}\` (revision ${record.revision})`,
+                `- **Pinned Slice Base**: \`${record.attempt.baseBranch}\` at \`${record.attempt.baseSha}\``,
+            );
+        }
         lines.push(
             `- **Depends On**: ${plannedSlice.dependsOn?.length ? plannedSlice.dependsOn.join(", ") : "None (branches from base)"}`,
         );
         lines.push(
             `- **TDD Skill**: \`${plannedSlice.tddMode === "pstack-regression" ? "pstack:tdd" : plannedSlice.tddMode === "none-mechanical" ? "none (mechanical + suite)" : "mattpocock-skills:tdd"}\``,
         );
-        if (plannedSlice.ownedGlobs?.length || plannedSlice.files?.length) {
-            const fence = [...(plannedSlice.ownedGlobs || []), ...(plannedSlice.files || [])];
+        const fence = [...(plannedSlice.ownedGlobs || []), ...(plannedSlice.files || [])];
+        if (fence.length) {
             lines.push(
-                `- **File Ownership Fence**: ${fence.map((f) => `\`${f}\``).join(", ")} _(plus matching test files; do not edit files owned by sibling parallel tickets)_`,
+                `- **File Ownership Fence**: ${fence.map((f) => `\`${f}\``).join(", ")} _(strict explicit fence including tests; do not edit any file outside this fence)_`,
+            );
+        } else {
+            lines.push(
+                `- **File Ownership Fence**: None declared _(cannot be automatically claimed until an explicit fence including tests is declared)_`,
+            );
+        }
+        if (plannedSlice.exclusiveResources?.length) {
+            lines.push(
+                `- **Exclusive Resources**: ${plannedSlice.exclusiveResources.map((r) => `\`${r}\``).join(", ")}`,
             );
         }
         if (plannedSlice.recommendedSkills?.length) {
