@@ -1,0 +1,41 @@
+# Keel workstreams
+
+Keel coordinates changes that several workers can deliver and reviewers can assess independently.
+
+## Language
+
+**Workstream**:
+One delivery goal and the **Slices** needed to reach it.
+
+**Slice**:
+A unit of work with a defined scope, an exit condition, and one intended pull request.
+_Avoid_: Ticket when referring to the work rather than its tracker entry.
+
+**File fence**:
+The complete set of files a **Slice** may change, including tests.
+
+**Workstream base**:
+The branch that ultimately receives the **Workstream** changes.
+
+**Slice base**:
+The branch and revision that supply a **Slice** with its prerequisites.
+
+**Ready frontier**:
+The **Slices** whose prerequisites are available on a known **Slice base** and that can compete for a **Claim**.
+_Avoid_: Running queue.
+
+**Claim**:
+The exclusive reservation of a **Slice** and its required resources for one **Attempt**.
+
+**Attempt**:
+One worker's assignment to a **Slice**, including any recovery of that same assignment after an interruption.
+
+**Verdict**:
+The result of checking a **Slice** against its exit condition and **File fence** at a specific **Slice base** and head revision.
+_Avoid_: Pull request status.
+
+**Reconciliation**:
+Comparison of the recorded **Workstream** with observable work to determine what can safely resume.
+
+**Workflow profile**:
+The requested depth and purpose of a **Workstream**, independent of the tools available to the coordinator.
