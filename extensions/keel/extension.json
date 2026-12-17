@@ -21,6 +21,10 @@
     {
       "name": "carve-status",
       "description": "Inspect pinned spike diff inventory and PR carve ledger status: /carve-status [workstream]"
+    },
+    {
+      "name": "keel-teach",
+      "description": "Start or continue a companion teaching conversation for a topic or question: /keel-teach [topic or question]"
     }
   ],
   "tools": [
@@ -48,6 +52,7 @@
               "claim",
               "release",
               "reconcile",
+              "reserve_learn_session",
               "record_learn_session",
               "record_spike",
               "update_slice",
@@ -93,7 +98,7 @@
           },
           "question": {
             "type": "string",
-            "description": "Open question text."
+            "description": "Open question text (for 'add_question') or optional learner question/topic (for 'packet' with packetTarget 'teach')."
           },
           "spikeCandidate": {
             "type": "boolean",
@@ -133,7 +138,7 @@
           },
           "learnSessionId": {
             "type": "string",
-            "description": "Session ID of the parallel Companion Teach child session."
+            "description": "For reserve_learn_session, omit on first launch or supply the confirmed unavailable prior ID. For record_learn_session, pass the new session ID and reserved attemptId, or spawnFailed with attemptId for a confirmed launch failure."
           },
           "strategy": {
             "type": "string",

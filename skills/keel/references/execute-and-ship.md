@@ -15,7 +15,7 @@ Keep ambiguous reservations. For a unique match, use `reconcile` with explicit a
 3. Generate the ticket packet after claiming. Pass the pinned base and attempt identity to one isolated worker. With `create_session`, use a coordinated App worktree session in Autopilot mode on the pinned branch. Otherwise use `keel_worktree` to ensure a sibling worktree and launch a CLI `task` worker there. Without either capability, hand off the packet manually.
 4. Confirm the checkout starts at the pinned revision. Record the worker identity, branch and path with `update_slice` under that attempt and the latest revision. Reconcile any uncertain result before retrying.
 
-Only if the user requests Learn, generate a Teach packet. Start an interactive App child and record its session ID when available. Otherwise use the packet inline. Canvas and Porthole are optional.
+For `/keel-teach` or Learn opt-in, follow [Keel Teach](../../teach-me/SKILL.md) to reuse or open a Learn chat as coordinator, or teach inline elsewhere. Never wait for a lesson to finish before continuing delivery.
 
 **Done when:** Each launched worker has one claim and an isolated checkout. Unresolved launches retain their reservations.
 

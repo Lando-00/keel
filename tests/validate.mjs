@@ -281,7 +281,7 @@ check("extension command names do not collide with skills, built-ins, or porthol
     if (clashes.length > 0) {
         throw new Error(`Command collision(s): ${clashes.join(", ")}`);
     }
-    for (const requiredCmd of ["advise", "advice"]) {
+    for (const requiredCmd of ["advise", "advice", "keel-teach"]) {
         if (!cmdNames.includes(requiredCmd)) {
             throw new Error(`extension.json commands missing '${requiredCmd}'`);
         }

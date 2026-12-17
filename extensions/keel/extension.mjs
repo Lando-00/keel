@@ -11,6 +11,7 @@ import {
     dispatchWorkstreamTool,
     dispatchWorktreeTool,
     runAdviseCommand,
+    runTeachCommand,
 } from "./lib/tools.mjs";
 
 async function handleWorkitemCommand(session, ctx) {
@@ -54,16 +55,19 @@ async function handleWorkitemCommand(session, ctx) {
             return;
         }
         if (sub === "packet") {
-            const [targetOrSlice, maybeSlice] = rest;
+            const [targetOrSlice, ...more] = rest;
             const validTargets = ["overview", "spike", "slice", "ticket", "teach"];
             const packetTarget = validTargets.includes(targetOrSlice)
                 ? targetOrSlice
                 : targetOrSlice
                   ? "ticket"
                   : "overview";
-            const sliceId = validTargets.includes(targetOrSlice) ? maybeSlice : targetOrSlice;
+            const remainder = validTargets.includes(targetOrSlice) ? more : rest;
+            const sliceId = packetTarget === "teach" ? undefined : remainder[0];
+            const question =
+                packetTarget === "teach" ? remainder.join(" ").trim() || undefined : undefined;
             await session.log(
-                await dispatchWorkstreamTool({ action: "packet", packetTarget, sliceId }),
+                await dispatchWorkstreamTool({ action: "packet", packetTarget, sliceId, question }),
             );
             return;
         }
@@ -145,6 +149,14 @@ async function handleCarveStatusCommand(session, ctx) {
     }
 }
 
+async function handleTeachCommand(session, ctx) {
+    try {
+        await runTeachCommand(session, ctx.args);
+    } catch (err) {
+        await session.log(`keel teach error: ${err.message}`, { level: "error" });
+    }
+}
+
 let session;
 const commandHandlers = {
     workitem: (ctx) => handleWorkitemCommand(session, ctx),
@@ -152,6 +164,7 @@ const commandHandlers = {
     advise: (ctx) => handleAdviseCommand(session, ctx),
     advice: (ctx) => handleAdviseCommand(session, ctx),
     "carve-status": (ctx) => handleCarveStatusCommand(session, ctx),
+    "keel-teach": (ctx) => handleTeachCommand(session, ctx),
 };
 
 session = await joinSession({

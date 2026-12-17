@@ -43,7 +43,7 @@ copilot plugin install porthole@porthole-marketplace
 | --- | --- |
 | **`/grill-docs [auto] <goal>`** | Sharpens plans while updating `GLOSSARY.md` & `docs/adr/`. In **`auto` mode** (`/grill-docs auto`), dispatches a multi-vendor **frontier subagent panel** to answer every technical/codebase question autonomously with cited `file:line` proof—surfacing **only** genuine human taste choices at the end! |
 | **`/keel <issue \| AB#id \| goal>`** | Plan slices, reserve isolated workers, and verify each PR on GitHub or Azure DevOps. |
-| **`/teach-me [topic]`** | Explain code and history on request. Use an interactive Learn session or an inline Teach packet. Canvas and Porthole are optional. |
+| **`/keel:teach-me [topic]`** | The skill behind `/keel-teach`. Ask about the code or discuss an alternative without changing the build. Canvas and Porthole are optional. |
 | **`/carve <pr \| branch>`** | Splits a **Big Prototype / Spike PR or branch** (GitHub or ADO) into 2–5 clean PRs with a 100%-accounted hunk ledger (`slice`, `rewrite`, `drop`), per-slice Autopilot child sessions, and a `stack-top` drift audit. |
 
 ### Slash Commands (Copilot App + Copilot CLI)
@@ -55,6 +55,7 @@ copilot plugin install porthole@porthole-marketplace
 | `/wt` | Manage sibling worktrees strictly under `<repo>.worktrees\<slug>` (0 tokens): `list`, `audit`, `ensure <slug> [baseRef]`, `rm <slug> [--force]` |
 | `/advise [--print] [summary]`, `/advice [--print] [summary]` | Run Stage 3 `pstack` and `mattpocock-skills` skill plus PR-strategy advisor in chat (syncs conversation context when no workstream exists yet; pass `--print` for a 0-token log) |
 | `/carve-status` | Show pinned spike snapshot, hunk counts, and carve ledger summary (0 tokens) |
+| `/keel-teach [topic or question]` | Recommended entry point for companion teaching. Loads Keel `teach-me` in chat to open or reuse one Learn child for an App orchestrator's workstream, or teach inline on CLI, child, and standalone chats (no workstream required for inline questions; keeps `/pstack:teach` and `/mattpocock-skills:teach` separate) |
 
 ### Workflow controls
 

@@ -27,6 +27,7 @@ import {
     recordQuestion,
     recordSpike,
     releaseSlice,
+    reserveLearnSession,
     setPrStrategy,
     switchWorkstream,
     updateSliceStatus,
@@ -122,11 +123,15 @@ export async function dispatchWorkstreamTool(args = {}, cwd = process.cwd()) {
             const report = await reconcileWorkstream({ ...args, cwd });
             return args.format === "text" ? formatReconcileReport(report) : JSON.stringify(report, null, 2);
         }
+        case "reserve_learn_session":
+            return JSON.stringify(await reserveLearnSession({ cwd, slug: args.slug, learnSessionId: args.learnSessionId }));
         case "record_learn_session": {
             const ws = await recordLearnSession({
                 cwd,
                 slug: args.slug,
                 learnSessionId: args.learnSessionId,
+                attemptId: args.attemptId,
+                spawnFailed: args.spawnFailed,
             });
             return formatWorkstreamSummary(ws);
         }
@@ -147,23 +152,12 @@ export async function dispatchWorkstreamTool(args = {}, cwd = process.cwd()) {
         case "update_slice":
             return JSON.stringify(await updateSliceStatus({ ...args, cwd }), null, 2);
         case "packet": {
-            if (args.packetTarget === "teach") {
-                const ws = await getWorkstream({ cwd, slug: args.slug });
-                if (!ws) throw new Error("Open a workstream before requesting a Teach packet.");
-                return [
-                    "Use `teach-me` to explain this workstream in an interactive child session when available, otherwise inline.",
-                    "Keep the checkout read-only. Trace the code and history with `pstack:teach` if available.",
-                    "Present a diagram, glossary and recall questions in chat. The `keel-learn` canvas and Porthole are optional.",
-                    "",
-                    formatWorkstreamSummary(ws),
-                    synthesizeAdviseTextFromWorkstream(ws),
-                ].join("\n");
-            }
             return buildHandoffPacket({
                 cwd,
                 slug: args.slug,
                 target: args.packetTarget || "overview",
                 sliceId: args.sliceId,
+                question: args.question,
             });
         }
         case "init_tracker_docs": {
@@ -322,6 +316,20 @@ export async function runAdviseCommand(session, rawArgs = "", cwd = process.cwd(
 
     await session.send({ prompt });
     return { mode: "send", precomputed: Boolean(precomputed) };
+}
+
+export async function runTeachCommand(session, question = "") {
+    const topic = String(question || "").trim();
+    await session.log("keel: starting companion teaching...", {
+        ephemeral: true,
+    });
+    const request = topic
+        ? `Learner question or topic: ${topic}`
+        : "No specific question was passed. Briefly introduce the active workstream if available, then ask what I want to explore.";
+    const prompt = `Load Keel's \`teach-me\` skill (\`keel:teach-me\`). Follow its routing rules and keep the lesson read-only.\n\n${request}`;
+
+    await session.send({ prompt });
+    return { mode: "send", question: topic || null };
 }
 
 export async function dispatchWorktreeTool(args = {}, cwd = process.cwd()) {

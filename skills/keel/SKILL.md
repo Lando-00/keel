@@ -39,6 +39,6 @@ Invoke the `grill-docs` skill (`auto` mode by default; `interactive` mode only w
 
 ## Stage 4: Claim, launch and verify
 
-Follow [the execution guide](references/execute-and-ship.md). Reconcile before resuming. Make an atomic `claim` before launching each worker. Spawn only on `acquired: true`. If requested, teach in an interactive App child or use an inline Teach packet on CLI.
+Follow [the execution guide](references/execute-and-ship.md). Reconcile before resuming. Make an atomic `claim` before launching each worker. Spawn only on `acquired: true`. If requested (`/keel-teach` or Learn opt-in), open or reuse one interactive Learn child from an App orchestrator, or teach inline on CLI, child, or standalone chats.
 
 **Done when:** Every delivery slice has an open PR verified at its current target, base SHA and head SHA, or a confirmed merge. Learn is optional. Exploration ends with recorded findings.
