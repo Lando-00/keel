@@ -39,3 +39,12 @@ Comparison of the recorded **Workstream** with observable work to determine what
 
 **Workflow profile**:
 The requested depth and purpose of a **Workstream**, independent of the tools available to the coordinator.
+
+**Capability**:
+A task the team needs to perform, such as diagnosing a regression or teaching a change.
+
+**Provider**:
+A skill or tool that supplies a **Capability**. Installation alone does not mean the current session can invoke it.
+
+**Companion**:
+An optional plugin that supplies **Providers** without taking ownership of the **Workstream**.
