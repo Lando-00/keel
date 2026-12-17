@@ -2,7 +2,7 @@
 
 ## 1. Recover before resuming
 
-Run `/workitem reconcile [slug]` before resuming or retrying an uncertain launch. The default report changes nothing. Compare local Git evidence with the forge and known workers. A timeout, missing session, or idle notification does not prove a worker stopped.
+Run `/keel-workstream reconcile [slug]` before resuming or retrying an uncertain launch. The default report changes nothing. Compare local Git evidence with the forge and known workers. A timeout, missing session, or idle notification does not prove a worker stopped.
 
 Keep ambiguous reservations. For a unique match, use `reconcile` with explicit apply and current revisions to attach the worker or invalidate stale evidence. Use `release` only after confirming a failed launch or stopped worker. Preserve branches and changes. Refresh after a revision conflict.
 

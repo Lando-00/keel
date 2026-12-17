@@ -172,6 +172,9 @@ export function formatDoctorReport(report) {
 }
 
 export function formatAdvisorReport(report) {
+    if (report.direct && !report.workstream) {
+        return "Work directly and verify the edit. This small change needs no new workstream or extra workers.";
+    }
     const headerParts = [];
     if (report.workstream) headerParts.push(`workstream: ${report.workstream}`);
     headerParts.push(`forge: ${report.forge} | suggested PR strategy: ${report.suggestedStrategy}`);

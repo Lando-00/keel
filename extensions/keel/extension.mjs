@@ -5,6 +5,7 @@ import { CanvasError, createCanvas, joinSession } from "@microsoft/copilot-sdk/e
 
 import manifest from "./extension.json" with { type: "json" };
 import { bindKeelCanvases } from "./lib/canvases.mjs";
+import { runWorkflowCommand } from "./lib/workflow-commands.mjs";
 import {
     createKeelTools,
     dispatchCarveTool,
@@ -158,7 +159,17 @@ async function handleTeachCommand(session, ctx) {
 }
 
 let session;
+const workflow = (name) => (ctx) => runWorkflowCommand(session, name, ctx.args);
 const commandHandlers = {
+    "keel-help": workflow("help"),
+    "keel-setup": workflow("setup"),
+    "keel-grill": workflow("grill"),
+    "keel-carve": workflow("carve"),
+    "keel-resume": workflow("resume"),
+    "keel-workstream": (ctx) => handleWorkitemCommand(session, ctx),
+    "keel-wt": (ctx) => handleWtCommand(session, ctx),
+    "keel-advice": (ctx) => handleAdviseCommand(session, ctx),
+    "keel-carve-status": (ctx) => handleCarveStatusCommand(session, ctx),
     workitem: (ctx) => handleWorkitemCommand(session, ctx),
     wt: (ctx) => handleWtCommand(session, ctx),
     advise: (ctx) => handleAdviseCommand(session, ctx),

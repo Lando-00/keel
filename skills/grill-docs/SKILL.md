@@ -4,12 +4,12 @@ description: "Grill a plan or feature while maintaining GLOSSARY.md and ADRs; su
 user-invocable: true
 metadata:
   author: Lando-00
-  version: 0.3.0
+  version: 0.4.0
 ---
 
 # Grill Docs
 
-Load `keel_workstream` via `tool_search_tool`.
+Load `keel_workstream` via `tool_search_tool`. `/keel-grill` selects this skill, not Matt's interview. If companion skills are absent, ask one focused question at a time in interactive mode and maintain domain docs directly. If independent panelists are unavailable, label the result as a single-agent investigation, not a panel decision.
 
 - **`auto` mode** (default when invoked with `auto` or from `keel`): execute Steps 1–5 below.
 - **`interactive` mode** (when invoked without `auto` for live Socratic Q&A): run Step 1, then invoke `grilling` and `domain-modeling` together in frontier rounds. After the user confirms shared understanding, record each settled decision and seam in `keel_workstream` via `resolve_decision`.

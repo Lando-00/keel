@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0
+
+- Start with `/keel-help` or `/keel-setup`. Review optional companions and save personal defaults for new workstreams.
+- Use `/keel-grill`, `/keel-advice`, `/keel-teach`, `/keel-resume`, `/keel-workstream`, `/keel-wt`, `/keel-carve` and `/keel-carve-status`. Existing entry points still work.
+- Choose methods based on available skills. Keep user-only commands manual and leave routine tasks in normal chat.
+- Reuse a Learn chat in the App or teach inline in a child session or CLI.
+
 ## 0.3.0
 
 - Add deterministic file-ownership fencing (`extensions/keel/lib/fencing.mjs`): paired segment-automaton glob intersection across parallel slices (including test paths), strict path normalization, and `git diff --name-only -z --no-renames` committed-diff audits catching renames, deletions, and undeclared tests.

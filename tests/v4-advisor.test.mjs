@@ -92,6 +92,15 @@ test("a typo stays direct even when it mentions a UI or bug keyword", () => {
     assert.match(formatAdvisorReport(report), /direct/i);
 });
 
+test("a one-line crash fix still needs a regression test when only cleanup is installed", () => {
+    const report = adviseSkills({
+        description: "Fix crash on button click with a one-line change",
+        inventory: inventory("pstack:deslop"),
+    });
+    assert.equal(report.direct, false);
+    assert.match(formatAdvisorReport(report), /add a regression test/i);
+});
+
 test("optional reviews show costs without entering the worker skill list", () => {
     const options = { description: "Fix retry race", inventory: inventory("pstack:thermos", regression) };
     const report = adviseSkills(options);

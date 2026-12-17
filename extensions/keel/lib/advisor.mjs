@@ -58,6 +58,22 @@ function unavailableReason(inventory, id) {
     if (skill.userOnly) return "user-only";
 }
 
+export function eligibleRecommendations(ids, inventory) {
+    if (!inventory) return [...ids];
+    const selected = new Set();
+    for (const id of ids) {
+        const matches = inventory.skills.filter(s => s.id === id || s.id.endsWith(`:${id}`));
+        if (matches.length !== 1) {
+            throw new Error(`Skill '${id}' is ${matches.length ? "ambiguous" : "missing"}. Use an available qualified skill or omit recommendations.`);
+        }
+        const qualified = matches[0].id;
+        const reason = unavailableReason(inventory, qualified);
+        if (reason) throw new Error(`Cannot assign '${qualified}': ${reason}.`);
+        selected.add(qualified);
+    }
+    return [...selected];
+}
+
 export function adviseSkills({
     description = "",
     signals = [],
@@ -80,6 +96,8 @@ export function adviseSkills({
     const tickets = stage !== "spec" && !explore;
     const companions = capabilities.companionSkills !== false;
     const direct = SMALL_EDIT.test(description)
+        && !(Array.isArray(signals) && signals.includes("bug"))
+        && !/\b(crash(?:es|ed)?|regression|broken|fail(?:s|ed|ure)?|exception|flaky|error|bug)\b/i.test(description)
         && detectedSignals.every(signal => signal === "bug" || signal === "ui");
     const risky = has("security-or-auth") || has("concurrency");
 
@@ -189,14 +207,14 @@ export function adviseSkills({
         leanAutopilotChecklist.push("Record findings without dispatching production workers.");
     } else {
         if (direct) {
-            leanAutopilotChecklist.push("Work directly within the claimed file fence and check the small edit on the real artifact.");
+            leanAutopilotChecklist.push("Work directly and check the edit on the real artifact. For an existing ticket, keep its file fence and required checks.");
         } else {
             leanAutopilotChecklist.push(
                 "Declare disjoint parallel file fences including tests and a checkable exit command.",
                 "Reconcile before resuming. Launch only on a newly acquired claim.",
             );
         }
-        if (tickets && !direct && ticketPhase.length === 0) {
+        if (tickets && !direct && !ticketPhase.some(item => item.skill.endsWith(":tdd"))) {
             leanAutopilotChecklist.push(has("bug")
                 ? "Reproduce the failure, add a regression test and verify the fix."
                 : "Test the expected behavior through the public interface before changing it.");
@@ -223,6 +241,7 @@ export function adviseSkills({
 
     return {
         ...policy,
+        direct: direct && !explore && !policy.learn && policy.profile !== "full",
         detectedSignals,
         suggestedStrategy: explore ? "findings only" : suggestedStrategy,
         forge,

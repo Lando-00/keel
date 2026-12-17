@@ -2,6 +2,15 @@
   "schemaVersion": 1,
   "initialization": "module",
   "commands": [
+    { "name": "keel-help", "description": "Choose a Keel workflow and see examples. Add --print for a local list." },
+    { "name": "keel-setup", "description": "Review optional companions and defaults. Use --print for a local report or defaults <profile> <workers> <on|off> to save Learn and worker preferences." },
+    { "name": "keel-grill", "description": "Explore a decision with Keel: /keel-grill [auto] <goal>. No implementation." },
+    { "name": "keel-advice", "description": "Choose available skills and a PR strategy: /keel-advice [--print] [goal]" },
+    { "name": "keel-resume", "description": "Reconcile before continuing a workstream: /keel-resume [slug]" },
+    { "name": "keel-workstream", "description": "Inspect or select saved work: /keel-workstream [list | status | use <slug> | frontier | reconcile]" },
+    { "name": "keel-wt", "description": "Manage isolated worktrees: /keel-wt [list | audit | ensure | rm]" },
+    { "name": "keel-carve", "description": "Split a prototype into reviewable changes: /keel-carve <PR or branch>" },
+    { "name": "keel-carve-status", "description": "Inspect a prototype split: /keel-carve-status [slug]" },
     {
       "name": "workitem",
       "description": "Inspect or manage Keel workstreams: /workitem [status | list | open <ref> | use <slug> | frontier | reconcile [slug] | packet [teach|ticket <id>|spike] | init-ado | doctor]"
@@ -182,7 +191,7 @@
                 "files": { "type": "array", "items": { "type": "string" } },
                 "ownedGlobs": { "type": "array", "items": { "type": "string" } },
                 "exitPredicate": { "type": "string" },
-                "recommendedSkills": { "type": "array", "items": { "type": "string" } },
+                "recommendedSkills": { "type": "array", "items": { "type": "string" }, "description": "Optional eligible companion IDs such as pstack:tdd. Omit to select automatically. Do not include manual commands or composite names." },
                 "maxFixRounds": { "type": "integer" },
                 "verificationCmds": { "type": "array", "items": { "type": "string" } }
               },
