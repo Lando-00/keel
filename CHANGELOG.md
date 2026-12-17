@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0
+
+- Add deterministic file-ownership fencing (`extensions/keel/lib/fencing.mjs`): paired segment-automaton glob intersection across parallel slices (including test paths), strict path normalization, and `git diff --name-only -z --no-renames` committed-diff audits catching renames, deletions, and undeclared tests.
+- Add revision-guarded slice state machine and deterministic frontier scheduler (`extensions/keel/lib/state-machine.mjs`, `extensions/keel/lib/frontier.mjs`): separate implementation, PR, and SHA-bound verification states; stale verdict demotion on target/base/head drift; single-parent published verified stacking; multi-parent all-merged join waits; bounded concurrency (`maxConcurrentWorkers`, default `2`); and `exclusiveResources[]` scheduling.
+- Add read-only Git observation and crash-recovery classification (`extensions/keel/lib/reconcile.mjs`) plus `/workitem reconcile` and `keel_workstream` `claim`, `release`, and `reconcile` actions (report-only by default, revision-checked `apply: true`).
+- Serialize all workstream and slice mutations under the shared common-Git-dir lock with PID/owner-aware lock safety, idempotent claim replay (`acquired: true | false`), and backward-compatible v2 fixture reads without disk rewrite (`extensions/keel/lib/store.mjs`).
+- Add capability-aware workflow profiles (`quick`, `standard`, `full`, `explore`, `learn`) with opt-in Learn (`extensions/keel/lib/profiles.mjs`), uniform App/CLI delivery completion contracts, non-`main` `baseBranch` ADO retargeting in `forge.mjs` and `execute-and-ship.md`, and updated v0.3.0 Skill Flow Atlas visualization (`extensions/keel/lib/atlas-data.mjs`).
+- Add `GLOSSARY.md`, `docs/adr/0001..0004`, `docs/plans/v0.3.0-deterministic-workflow-core.md`, and 50 new tests including a full multi-process Git lifecycle simulation suite (`tests/v3-*.test.mjs`, 63 tests total).
+
 ## 0.2.4
 
 - Add `/advice` as an alias for `/advise` and route both commands through `session.send` so Stage 3 skill and PR-strategy advice appears directly in Copilot App and Copilot CLI chat, including before `.git/keel` has an open workstream.

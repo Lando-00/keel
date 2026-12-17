@@ -4,7 +4,7 @@ description: "Teach codebase architecture, domain concepts, and active changes v
 user-invocable: true
 metadata:
   author: Lando-00
-  version: 0.2.4
+  version: 0.3.0
 ---
 
 # Teach Me

@@ -4,7 +4,7 @@ description: "Plan, claim, reconcile, and verify work across GitHub and Azure De
 user-invocable: true
 metadata:
   author: Lando-00
-  version: 0.2.4
+  version: 0.3.0
 ---
 
 # Keel

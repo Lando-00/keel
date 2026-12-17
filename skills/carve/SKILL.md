@@ -4,7 +4,7 @@ description: "Split a prototype PR, spike branch, or oversized diff into 100%-ac
 user-invocable: true
 metadata:
   author: Lando-00
-  version: 0.2.4
+  version: 0.3.0
 ---
 
 # Carve
