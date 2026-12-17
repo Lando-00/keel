@@ -7,7 +7,7 @@ Keep changes under ~300 logic lines at a single module seam in one surgical PR; 
 | Signal | Strategy | PR Topology |
 | --- | --- | --- |
 | <=1 seam, <=~300 logic LOC, clear behavior | `single-surgical` | `main -> feat/<slug>` (1 PR) |
-| Cross-layer fog (DB + API + UI + auth/perf) | `spike-then-carve` | Unmerged `spike/<slug>` -> `/carve` -> 2–5 PRs |
+| Cross-layer fog (DB + API + UI + auth/perf) | `spike-then-carve` | Unmerged `spike/<slug>` -> `/keel-carve` -> 2–5 PRs |
 | Tangled target module where a seam makes the feature tiny | `prefactor-then-feature` | `01-refactor` (0 behavior change) -> `02-feature` |
 | Clear domain rules, separable end-to-end user increments | `tracer-slices` | 2–5 narrow vertical slices (parallel off `main` or stacked) |
 | Breaking rename, type, or schema cutover across 15+ callers | `expand-migrate-contract` | `01-expand` -> parallel `02a..02k-migrate` -> `03-contract` |

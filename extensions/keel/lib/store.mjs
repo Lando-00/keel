@@ -13,7 +13,7 @@ import {
 import { homedir, hostname } from "node:os";
 import { dirname, join } from "node:path";
 
-import { adviseSkills } from "./advisor.mjs";
+import { adviseSkills, eligibleRecommendations } from "./advisor.mjs";
 import { assertValidGitRef, assertValidSlug, isValidGitOid, runCommand } from "./command.mjs";
 import { auditFence, validateParallelFileFencing } from "./fencing.mjs";
 import { detectForge, initTrackerAndDomainDocs, resolveExternalWorkItem } from "./forge.mjs";
@@ -41,6 +41,29 @@ export const WORKFLOW_PROFILES = [
 
 function copilotHome() {
     return process.env.COPILOT_HOME || join(homedir(), ".copilot");
+}
+
+function validatedDefaults({ profile, maxConcurrentWorkers, learn }) {
+    if (!WORKFLOW_PROFILES.includes(profile)) throw new Error(`Unknown workflow profile '${profile}'.`);
+    if (!Number.isSafeInteger(maxConcurrentWorkers) || maxConcurrentWorkers < 1) {
+        throw new Error("Worker cap must be a positive integer.");
+    }
+    if (typeof learn !== "boolean" || (profile === "learn" && !learn)) {
+        throw new Error("Use on or off for Learn. The learn profile requires on.");
+    }
+    return { profile, maxConcurrentWorkers, learn };
+}
+
+export function readDefaults() {
+    const path = join(copilotHome(), "keel", "defaults.json");
+    if (!existsSync(path)) return { profile: "standard", maxConcurrentWorkers: 2, learn: false };
+    return validatedDefaults(JSON.parse(readFileSync(path, "utf8")));
+}
+
+export function saveDefaults(options) {
+    const defaults = validatedDefaults(options);
+    atomicWriteJson(join(copilotHome(), "keel", "defaults.json"), defaults);
+    return defaults;
 }
 
 export async function resolveStoreRoot(cwd = process.cwd(), { create = true } = {}) {
@@ -394,9 +417,7 @@ export async function openWorkstream({
                         selected: null,
                         rationale: null,
                         estimatedPrs: null,
-                        maxConcurrentWorkers: 2,
-                        profile: "standard",
-                        learn: false,
+                        ...readDefaults(),
                         spikeHypotheses: [],
                         slices: [],
                     },
@@ -771,6 +792,7 @@ export async function setPrStrategy({
     learn,
     spikeHypotheses,
     slices,
+    inventory,
     lockTimeoutMs,
 } = {}) {
     if (strategy !== undefined && !PR_STRATEGIES.includes(strategy)) {
@@ -847,6 +869,8 @@ export async function setPrStrategy({
                               description: `${s.title || ""} ${s.summary || ""}`,
                               forge: ws.forge || "github",
                               stage: "ticket",
+                              profile: profile ?? prevStrategy.profile,
+                              inventory,
                           });
                           const autoSkills = advice.ticketPhase.map((item) => item.skill);
                           return {
@@ -871,7 +895,7 @@ export async function setPrStrategy({
                               recommendedSkills:
                                   Array.isArray(s.recommendedSkills) &&
                                   s.recommendedSkills.length > 0
-                                      ? [...s.recommendedSkills]
+                                      ? eligibleRecommendations(s.recommendedSkills, inventory)
                                       : autoSkills,
                               maxFixRounds:
                                   Number.isInteger(s.maxFixRounds) && s.maxFixRounds > 0
@@ -1890,7 +1914,7 @@ export async function buildHandoffPacket({
             `- **Depends On**: ${plannedSlice.dependsOn?.length ? plannedSlice.dependsOn.join(", ") : "None (branches from base)"}`,
         );
         lines.push(
-            `- **TDD Skill**: \`${plannedSlice.tddMode === "pstack-regression" ? "pstack:tdd" : plannedSlice.tddMode === "none-mechanical" ? "none (mechanical + suite)" : "mattpocock-skills:tdd"}\``,
+            `- **Test approach**: ${plannedSlice.tddMode === "pstack-regression" ? "Reproduce the regression first." : plannedSlice.tddMode === "none-mechanical" ? "Mechanical change. Run the suite." : "Test behavior through the public interface."}`,
         );
         const fence = [...(plannedSlice.ownedGlobs || []), ...(plannedSlice.files || [])];
         if (fence.length) {
@@ -1909,7 +1933,7 @@ export async function buildHandoffPacket({
         }
         if (plannedSlice.recommendedSkills?.length) {
             lines.push(
-                `- **Recommended pstack / Matt Skills**: ${plannedSlice.recommendedSkills.map((s) => `\`${s}\``).join(", ")}`,
+                `- **Suggested skills** (only when available and agent-invocable here): ${plannedSlice.recommendedSkills.map((s) => `\`${s}\``).join(", ")}`,
             );
         }
         lines.push(

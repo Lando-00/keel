@@ -2,6 +2,7 @@ import manifest from "../extension.json" with { type: "json" };
 import { adviseSkills } from "./advisor.mjs";
 import { auditCarve, buildCarveInventory, getCarveStatus, saveCarvePlan } from "./carve.mjs";
 import { runDoctor } from "./doctor.mjs";
+import { discoverCompanions } from "./discovery.mjs";
 import { detectForge } from "./forge.mjs";
 import {
     formatAdvisorReport,
@@ -20,6 +21,7 @@ import {
     initTrackerAndDomainDocs,
     listWorkstreams,
     openWorkstream,
+    readDefaults,
     reconcileWorkstream,
     recordDecision,
     recordFact,
@@ -103,7 +105,10 @@ export async function dispatchWorkstreamTool(args = {}, cwd = process.cwd()) {
             return formatWorkstreamSummary(ws);
         }
         case "set_strategy": {
-            const ws = await setPrStrategy({ ...args, cwd });
+            const inventory = Array.isArray(args.slices) && args.slices.length
+                ? await discoverCompanions(cwd)
+                : undefined;
+            const ws = await setPrStrategy({ ...args, cwd, inventory });
             return formatWorkstreamSummary(ws);
         }
         case "frontier": {
@@ -211,12 +216,13 @@ async function resolveAdviseSource(args = {}, cwd = process.cwd()) {
         signals.push("ambiguous-product");
     }
 
+    const policy = ws?.strategy ?? readDefaults();
     return {
         description,
         signals,
         workstream: ws?.slug,
-        profile: args.profile ?? ws?.strategy?.profile,
-        learn: args.learn ?? ws?.strategy?.learn,
+        profile: args.profile ?? policy.profile,
+        learn: args.learn ?? policy.learn,
     };
 }
 
@@ -225,7 +231,7 @@ export async function dispatchAdviseTool(args = {}, cwd = process.cwd()) {
         detectForge(cwd),
         resolveAdviseSource(args, cwd),
     ]);
-    const baseReport = adviseSkills({
+    const options = {
         description: source.description,
         signals: source.signals,
         forge: forgeInfo.forge,
@@ -233,7 +239,11 @@ export async function dispatchAdviseTool(args = {}, cwd = process.cwd()) {
         profile: source.profile,
         learn: source.learn,
         capabilities: args.capabilities,
-    });
+    };
+    const baseline = adviseSkills(options);
+    const baseReport = baseline.direct || args.capabilities?.companionSkills === false
+        ? baseline
+        : adviseSkills({ ...options, inventory: await discoverCompanions(cwd) });
     const report = source.workstream
         ? { workstream: source.workstream, ...baseReport }
         : baseReport;
@@ -294,6 +304,7 @@ export async function runAdviseCommand(session, rawArgs = "", cwd = process.cwd(
     const prompt = precomputed
         ? [
               "Run Keel Stage 3 skill and PR-strategy advisor for this conversation.",
+              cleanedDescription ? `Requested goal: ${cleanedDescription}` : "Use the selected workstream.",
               "",
               "Precomputed advisor baseline:",
               "```text",
@@ -301,17 +312,16 @@ export async function runAdviseCommand(session, rawArgs = "", cwd = process.cwd(
               "```",
               "",
               "1. Load `keel_workstream` and `keel_advise_skills` via `tool_search_tool` when needed.",
-              "2. Sync any newer empirical facts, settled decisions, or module seams from this conversation into `keel_workstream` (`open`, `add_fact`, `resolve_decision`), and re-run `keel_advise_skills` if new signals apply.",
-              "3. Present the recommended `pstack` and `mattpocock-skills` skills, the selected PR strategy, and the proposed slice count in chat.",
-              "4. Ask whether to lock Stage 3 (`set_strategy`) and launch Stage 4.",
+              "2. Check recommendations against actual session capabilities. Never invoke user-only skills. Prefer direct handling for small, clear edits.",
+              "3. Explain the choices, skipped checks and any missing capabilities. For substantial work include the PR strategy and proposed slice count.",
+              "4. Advice only. Do not change the workstream, call `set_strategy` or launch workers.",
           ].join("\n")
         : [
               "Run Keel Stage 3 skill and PR-strategy advisor from this conversation's context.",
               "",
               "1. Load `keel_workstream` and `keel_advise_skills` via `tool_search_tool`.",
-              "2. Open and sync a workstream from this conversation's goal, verified facts, settled decisions, and module seams with `keel_workstream` (`open`, `add_fact`, `resolve_decision`).",
-              "3. Call `keel_advise_skills` on the synced workstream.",
-              "4. Present the Stage 3 `pstack` and `mattpocock-skills` skill recommendations, the PR strategy, and the proposed slice count in chat, then ask whether to lock Stage 3 (`set_strategy`) and launch Stage 4.",
+              "2. Call `keel_advise_skills` with the goal from this chat and actual host capabilities. Do not open or change a workstream.",
+              "3. Explain the recommended approach and skips. Use direct handling for small tasks. Never invoke user-only skills or launch workers.",
           ].join("\n");
 
     await session.send({ prompt });

@@ -4,21 +4,23 @@ description: "Plan, claim, reconcile, and verify work across GitHub and Azure De
 user-invocable: true
 metadata:
   author: Lando-00
-  version: 0.3.0
+  version: 0.4.0
 ---
 
 # Keel
 
 Load `keel_workstream`, `keel_advise_skills`, `keel_worktree`, and `keel_carve` via `tool_search_tool`.
 
+Use Keel for substantial features and long-running work, not routine edits. Offer `/keel-help` for examples or `/keel-setup` for optional companions. Respect explicit requests first, then the selected workstream's settings. Never install or activate a companion implicitly.
+
 ## Stage 1: Intake
 
-1. Open or resume the workstream with `keel_workstream` (`open` or `status`).
+1. Open or resume the workstream with `keel_workstream` (`open` or `status`). Honor a supplied slug throughout. On `/keel-resume`, reconcile first and continue the recorded stage rather than reopening or replanning.
 2. State the user's goal, the root problem, and the expected blast radius in three sentences.
 3. Route by starting state:
-   - **Resume**: Run `/workitem reconcile` before restarting any work. Follow the reported actions in [the execution guide](references/execute-and-ship.md).
+   - **Resume**: Run `/keel-workstream reconcile` before restarting any work. Follow the reported actions in [the execution guide](references/execute-and-ship.md).
    - **Explore**: Record findings and supporting evidence. Stop before production dispatch.
-   - **Bug or regression** -> ensure repo tracker docs exist (`keel_workstream` `init_tracker_docs`), invoke `diagnosing-bugs` to establish one deterministic **red** reproduction command, then jump to Stage 3 (`single-surgical`).
+   - **Bug or regression** -> ensure repo tracker docs exist (`keel_workstream` `init_tracker_docs`), use `diagnosing-bugs` if available or reproduce directly, then jump to Stage 3 (`single-surgical`).
    - **Feature, design, or refactor** -> continue to Stage 2.
 
 **Done when:** An active workstream is recorded in `keel_workstream` and the starting route is stated.

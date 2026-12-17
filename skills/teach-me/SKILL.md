@@ -4,7 +4,7 @@ description: "Conversational codebase teaching via /keel-teach or /keel:teach-me
 user-invocable: true
 metadata:
   author: Lando-00
-  version: 0.3.0
+  version: 0.4.0
 ---
 
 # Teach Me
