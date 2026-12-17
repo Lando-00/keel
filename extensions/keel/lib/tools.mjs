@@ -147,23 +147,12 @@ export async function dispatchWorkstreamTool(args = {}, cwd = process.cwd()) {
         case "update_slice":
             return JSON.stringify(await updateSliceStatus({ ...args, cwd }), null, 2);
         case "packet": {
-            if (args.packetTarget === "teach") {
-                const ws = await getWorkstream({ cwd, slug: args.slug });
-                if (!ws) throw new Error("Open a workstream before requesting a Teach packet.");
-                return [
-                    "Use `teach-me` to explain this workstream in an interactive child session when available, otherwise inline.",
-                    "Keep the checkout read-only. Trace the code and history with `pstack:teach` if available.",
-                    "Present a diagram, glossary and recall questions in chat. The `keel-learn` canvas and Porthole are optional.",
-                    "",
-                    formatWorkstreamSummary(ws),
-                    synthesizeAdviseTextFromWorkstream(ws),
-                ].join("\n");
-            }
             return buildHandoffPacket({
                 cwd,
                 slug: args.slug,
                 target: args.packetTarget || "overview",
                 sliceId: args.sliceId,
+                question: args.question,
             });
         }
         case "init_tracker_docs": {
@@ -322,6 +311,27 @@ export async function runAdviseCommand(session, rawArgs = "", cwd = process.cwd(
 
     await session.send({ prompt });
     return { mode: "send", precomputed: Boolean(precomputed) };
+}
+
+export async function runTeachCommand(session, question = "") {
+    const topic = String(question || "").trim();
+    await session.log("keel: starting companion teaching...", {
+        ephemeral: true,
+    });
+    const prompt = topic
+        ? [
+              "Load the `teach-me` skill from Keel (`keel:teach-me`) and follow its routing and teaching rules.",
+              "",
+              `Learner question or topic: ${topic}`,
+          ].join("\n")
+        : [
+              "Load the `teach-me` skill from Keel (`keel:teach-me`) and follow its routing and teaching rules.",
+              "",
+              "No specific question was passed. If an active workstream exists, orient me briefly on it and ask what I want to explore; otherwise ask what part of this codebase or conversation I want to understand.",
+          ].join("\n");
+
+    await session.send({ prompt });
+    return { mode: "send", question: topic || null };
 }
 
 export async function dispatchWorktreeTool(args = {}, cwd = process.cwd()) {

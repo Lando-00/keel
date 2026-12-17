@@ -1635,6 +1635,7 @@ export async function buildHandoffPacket({
     slug,
     target = "overview",
     sliceId,
+    question,
 } = {}) {
     const { root } = await resolveStoreRoot(cwd, { create: false });
     const targetSlug = slug ? assertValidSlug(slug, "workstream slug") : readActiveSlug(root);
@@ -1648,43 +1649,144 @@ export async function buildHandoffPacket({
     const carveInventory = readJsonOrNull(join(dir, "carve-inventory.json"));
 
     if (normalizedTarget === "teach") {
+        const cleanQuestion = typeof question === "string" ? question.trim() : "";
+        const adrPaths = [
+            ...new Set(
+                (ws.decisions || [])
+                    .map((d) => (typeof d.adrPath === "string" ? d.adrPath.trim() : ""))
+                    .filter(Boolean),
+            ),
+        ];
+        const openQuestions = (ws.openQuestions || []).filter((q) => q.status === "open");
+        const evidenceGaps = [];
+        if (!ws.empiricalFacts?.length) {
+            evidenceGaps.push(
+                "No empirical codebase facts are recorded yet; inspect the relevant files and commit history directly.",
+            );
+        }
+        for (const q of openQuestions) {
+            evidenceGaps.push(`Open ${q.kind} question ${q.id}: ${q.question}`);
+        }
+        for (const s of ws.strategy?.slices || []) {
+            const rec = ws.sliceRecords?.[s.sliceId];
+            if (!rec) continue;
+            if (rec.malformed) {
+                evidenceGaps.push(
+                    `Slice \`${s.sliceId}\` has a malformed slice record; inspect live Git state.`,
+                );
+            } else if (rec.verification === "stale" || rec.checks?.staleAfterRebase) {
+                evidenceGaps.push(
+                    `Slice \`${s.sliceId}\` has stale verification; check the current branch tip before describing it as verified.`,
+                );
+            } else if (rec.state === "blocked") {
+                evidenceGaps.push(
+                    `Slice \`${s.sliceId}\` is blocked${rec.notes ? ` (${rec.notes})` : ""}.`,
+                );
+            } else if (rec.implementation === "in_progress" && !rec.headSha && !rec.branch) {
+                evidenceGaps.push(
+                    `Slice \`${s.sliceId}\` is in progress without a recorded branch or head SHA yet.`,
+                );
+            }
+        }
+        if (!evidenceGaps.length) {
+            evidenceGaps.push(
+                "Verify current branch tips and live files on follow-up questions so planned, in-progress, and landed behavior stay distinct.",
+            );
+        }
+
         const lines = [
-            `Load the \`teach-me\` skill from Keel and act as my interactive **Companion Teacher** for the active build: **${ws.title}** (\`${ws.slug}\`).`,
-            "",
-            "While parallel Autopilot child sessions implement the tickets, help me build a deep, lasting mental model of the codebase, architecture, domain vocabulary, and changes.",
-            "",
-            "## Teaching Surface Stack",
-            "1. **Plain-spoken Codebase Grounding**: Invoke `pstack:teach` (which runs `how` + `why` in parallel) to explain how the touched subsystem works today and why it is shaped that way.",
-            `2. **Interactive Visual Canvas (\`keel-learn\`)**: Open the \`keel-learn\` canvas (\`open_canvas({ canvasId: 'keel-learn', instanceId: 'learn-${ws.slug}' })\`) and populate it via \`publish_lesson\` with progressive architecture diagrams, glossary concept cards (\`GLOSSARY.md\`), and \`mattpocock-skills:teach\`-style retrieval-practice quiz questions (equal-length choices testing storage strength).`,
-            "3. **Live VS Code Walkthroughs (`porthole`)**: When a Porthole window is connected (`porthole_windows`), use `porthole_annotate` or `porthole_tour` (without `openIfClosed`) to step me through exact lines in the editor; or offer `/walkthrough` / `/diagram`.",
-            "",
-            "## Workstream Context",
-            `- **Source**: ${ws.source?.url || ws.source?.ref || ws.title}`,
-            `- **Forge**: \`${ws.forge || "github"}\` (base branch: \`${ws.baseBranch}\`)`,
-            `- **PR Strategy**: \`${ws.strategy?.selected || "tbd"}\` — ${ws.strategy?.rationale || ""}`,
+            "Load the `teach-me` skill from Keel (`keel:teach-me`) and teach in place in this session.",
+            "Do not spawn another child session or grandchild. Keep the repository read-only, do not edit source files or launch workers, and keep discussion here unless the user explicitly asks to send a proposal back to the coordinator.",
             "",
         ];
+        if (cleanQuestion) {
+            lines.push("## Learner Question", "", cleanQuestion, "");
+        }
+        lines.push(
+            "## Workstream Context",
+            `- **Goal**: ${ws.title}`,
+            `- **Selected Slug**: \`${ws.slug}\``,
+            `- **Source**: ${ws.source?.url || ws.source?.ref || ws.title}`,
+            `- **Stage**: \`${ws.stage}\``,
+            `- **Forge**: \`${ws.forge || "github"}\``,
+            `- **Base Branch**: \`${ws.baseBranch || "main"}\``,
+        );
+        if (ws.learnSessionId) {
+            lines.push(`- **Recorded Learn Session**: \`${ws.learnSessionId}\``);
+        }
+        if (ws.strategy?.selected) {
+            lines.push(
+                `- **PR Strategy**: \`${ws.strategy.selected}\`${ws.strategy.rationale ? ` — ${ws.strategy.rationale}` : ""}`,
+            );
+        }
+        if (ws.spike?.branch || ws.spike?.headSha || carveInventory?.spikeSha) {
+            const spikeRev = carveInventory?.spikeSha || ws.spike?.headSha || "unknown";
+            const baseRev = carveInventory?.baseSha || ws.spike?.baseSha || "unknown";
+            lines.push(
+                `- **Spike Branch / Revision**: ${ws.spike?.branch ? `\`${ws.spike.branch}\` ` : ""}(\`${baseRev}\` -> \`${spikeRev}\`)`,
+            );
+        }
+        lines.push(
+            "",
+            "## Domain & ADR Pointers",
+            "- Glossary: `GLOSSARY.md` (and `docs/agents/domain.md` if present)",
+            `- ADRs: ${adrPaths.length ? adrPaths.map((p) => `\`${p}\``).join(", ") : "`docs/adr/` (if present)"}`,
+            "",
+        );
+
         if (ws.decisions?.length) {
-            lines.push("## Settled Architectural & Product Decisions", "");
+            lines.push("## Settled Decisions", "");
             for (const d of ws.decisions) {
-                lines.push(`- **${d.id} (${d.topic})**: ${d.decision} — _${d.rationale}_`);
+                const adr = d.adrPath ? ` [ADR: \`${d.adrPath}\`]` : "";
+                lines.push(`- **${d.id} (${d.topic})**: ${d.decision} — _${d.rationale}_${adr}`);
             }
             lines.push("");
         }
+
         if (ws.agreedSeams?.length) {
             lines.push("## Key Module Seams", "");
             for (const seam of ws.agreedSeams) lines.push(`- ${seam}`);
             lines.push("");
         }
+
         if (ws.strategy?.slices?.length) {
-            lines.push("## Planned Ticket / PR Map", "");
+            lines.push("## Current Slices", "");
             for (const s of ws.strategy.slices) {
-                lines.push(`- **${s.sliceId}**: ${s.title} — ${s.summary || ""}`);
+                const rec = ws.sliceRecords?.[s.sliceId];
+                const impl = rec?.implementation || rec?.state || "planned";
+                const pr = rec?.pr && rec.pr !== "none" ? `, pr: ${rec.pr}` : "";
+                const ver =
+                    rec?.verification && rec.verification !== "pending"
+                        ? `, verification: ${rec.verification}`
+                        : "";
+                const branchPart = rec?.branch ? ` on \`${rec.branch}\`` : "";
+                const shaPart = rec?.landedSha
+                    ? ` @ landed \`${rec.landedSha.slice(0, 8)}\``
+                    : rec?.headSha
+                      ? ` @ \`${rec.headSha.slice(0, 8)}\``
+                      : rec?.attempt?.baseSha
+                        ? ` (base \`${rec.attempt.baseSha.slice(0, 8)}\`)`
+                        : "";
+                const deps = s.dependsOn?.length ? ` [depends on: ${s.dependsOn.join(", ")}]` : "";
+                const summary = s.summary ? ` — ${s.summary}` : "";
+                lines.push(
+                    `- **${s.sliceId}** (\`${impl}${pr}${ver}\`): ${s.title}${summary}${branchPart}${shaPart}${deps}`,
+                );
             }
             lines.push("");
         }
+
+        lines.push("## Evidence Gaps", "");
+        for (const gap of evidenceGaps) {
+            lines.push(`- ${gap}`);
+        }
         lines.push(
-            "Start by opening the `keel-learn` canvas with an initial visual architecture overview of this workstream, then give me a concise 4-sentence orientation and ask which layer or ticket I want to explore first.",
+            "",
+            "## Teaching Approach",
+            "- Answer the learner's actual question first. For broad topics, trace one concrete user action, explain the key decision and tradeoff, and invite a follow-up.",
+            "- Use `pstack:teach` (or `how` / `why`) when available and useful; otherwise inspect code and commit history directly.",
+            "- Distinguish planned, in-progress, and landed behavior, and refresh evidence from live files on follow-ups.",
+            "- `keel-learn` canvas and `porthole` are optional: use `keel-learn` when a diagram clarifies a relationship, keep short answers in chat, and offer optional recall rather than compulsory quizzes or tours.",
         );
         return lines.join("\n") + "\n";
     }

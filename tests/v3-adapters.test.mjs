@@ -99,10 +99,11 @@ test("tool policy, replay, confirmed release and exploration use the active work
     const advice = JSON.parse(await dispatchAdviseTool({ capabilities: { taskWorkers: true } }, cwd));
     assert.equal(advice.profile, "full");
     assert.equal(advice.teachMode, "inline-packet");
-    const packet = await run("packet", { packetTarget: "teach" });
-    assert.match(packet, /otherwise inline/);
+    const packet = await run("packet", { packetTarget: "teach", question: "Why is slice b waiting?" });
+    assert.match(packet, /teach in place/i);
+    assert.match(packet, /Why is slice b waiting\?/);
     assert.match(packet, /Adapter test/);
-    assert.match(packet, /Porthole are optional/);
+    assert.match(packet, /`keel-learn` canvas and `porthole` are optional/i);
     const released = JSON.parse(await run("release", {
         ...assignment, expectedRevision: claim.revision, reason: "launch error", spawnFailed: true,
     }));

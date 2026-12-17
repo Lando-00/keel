@@ -21,6 +21,10 @@
     {
       "name": "carve-status",
       "description": "Inspect pinned spike diff inventory and PR carve ledger status: /carve-status [workstream]"
+    },
+    {
+      "name": "keel-teach",
+      "description": "Start or continue a companion teaching conversation for a topic or question: /keel-teach [topic or question]"
     }
   ],
   "tools": [
@@ -93,7 +97,7 @@
           },
           "question": {
             "type": "string",
-            "description": "Open question text."
+            "description": "Open question text (for 'add_question') or optional learner question/topic (for 'packet' with packetTarget 'teach')."
           },
           "spikeCandidate": {
             "type": "boolean",
