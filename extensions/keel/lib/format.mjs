@@ -137,15 +137,21 @@ export function formatDoctorReport(report) {
     lines.push(`  gh CLI:       ${report.ghAvailable ? "available" : "missing"}`);
     lines.push("  Companion plugins:");
     for (const p of report.plugins) {
-        const status = p.installed
-            ? `${p.enabled ? "enabled" : "disabled"} (v${p.version})`
-            : "NOT INSTALLED";
+        let status = "unknown";
+        if (p.installed === false) status = "NOT INSTALLED";
+        else if (p.installed && p.enabled != null) {
+            status = p.enabled ? "enabled" : "disabled";
+            if (p.version) status += ` (v${p.version})`;
+        }
         lines.push(`    - ${p.name.padEnd(20)} ${status}`);
     }
+    for (const warning of report.warnings ?? []) lines.push(`  Inventory warning: ${warning}`);
+    const sheet = report.pstackSheet;
+    const presence = sheet.exists == null ? "unknown" : sheet.exists ? "present" : "missing";
     lines.push(
-        `  pstack model sheet: ${report.pstackSheet.exists ? "present" : "missing"} (session hook: ${report.pstackSheet.sessionHook})`,
+        `  pstack model sheet: ${presence} (session hook: ${sheet.sessionHook ?? "unknown"})`,
     );
-    lines.push(`    Note: ${report.pstackSheet.advice}`);
+    lines.push(`    Note: ${sheet.advice}`);
     if (report.repo?.isGitRepo) {
         lines.push(
             `  Repository:   ${report.repo.repoName} (default: ${report.repo.defaultBranch})`,
@@ -173,10 +179,11 @@ export function formatAdvisorReport(report) {
         `keel skill advisor (${headerParts.join(", ")})`,
         `  Profile: ${report.profile} | Workers: ${report.workerMode} | Learn: ${report.teachMode}`,
         `  Gates: ${report.gates.join(", ")}`,
-        `  Signals: ${report.detectedSignals.join(", ")}`,
+        `  Signals: ${report.detectedSignals.join(", ") || "none"}`,
         `  Forge note: ${report.forgeNotes}`,
     ];
     if (report.unavailable.length) lines.push(`  Unavailable: ${report.unavailable.join(", ")}`);
+    for (const warning of report.warnings ?? []) lines.push(`  Inventory warning: ${warning}`);
     for (const step of report.leanAutopilotChecklist) lines.push(`  - ${step}`);
     if (report.specPhase?.length) {
         lines.push("  Spec-Creation Skills:");
@@ -193,8 +200,12 @@ export function formatAdvisorReport(report) {
     if (report.optInHeavyGates?.length) {
         lines.push("  Selective High-Rigor Gates (opt-in only where signal applies):");
         for (const g of report.optInHeavyGates) {
-            lines.push(`    - ${g.skill} (${g.when}): ${g.why}`);
+            lines.push(`    - ${g.skill} (${g.when}): ${g.why} Cost: ${g.cost}`);
         }
+    }
+    if (report.skippedMethods?.length) {
+        lines.push("  Skipped methods:");
+        for (const item of report.skippedMethods) lines.push(`    - ${item.skill}: ${item.why}`);
     }
     return lines.join("\n");
 }
