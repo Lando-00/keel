@@ -183,11 +183,9 @@ test("Teach packet is unified across store, tool, and CLI paths with full contex
     );
     assert.equal(cliRun.status, 0, cliRun.stderr);
 
-    // Store, tool, and CLI paths all produce the exact same Teach packet
     assert.equal(fromTool, fromStore);
     assert.equal(cliRun.stdout.trim(), fromStore.trim());
 
-    // Required content from approved plan
     assert.match(fromStore, /teach in place/i);
     assert.match(fromStore, /Do not spawn another child session or grandchild/i);
     assert.match(fromStore, /Why does 02-worker have to wait\?/);
@@ -205,14 +203,21 @@ test("Teach packet is unified across store, tool, and CLI paths with full contex
     assert.match(fromStore, /Does retry backoff jitter under burst load\?/);
     assert.match(fromStore, /No empirical codebase facts are recorded yet/);
 
-    // Updating learnSessionId replaces the existing field without creating extra state
-    await recordLearnSession({
-        cwd: repoDir,
-        slug: ws.slug,
-        learnSessionId: "learn-session-02",
-    });
+    const run = (action, args) => dispatchWorkstreamTool({ action, slug: ws.slug, ...args }, repoDir);
+    await assert.rejects(run("reserve_learn_session"), /changed/);
+    const replace = () => run("reserve_learn_session", { learnSessionId: "learn-session-01" });
+    const race = await Promise.allSettled([replace(), replace()]);
+    assert.equal(race.filter(r => r.status === "fulfilled").length, 1);
+    assert.match(race.find(r => r.status === "rejected").reason.message, /pending/);
+    const { attemptId } = JSON.parse(race.find(r => r.status === "fulfilled").value);
+    await assert.rejects(run("record_learn_session", { learnSessionId: "wrong" }), /reservation/);
+    await run("record_learn_session", { attemptId, spawnFailed: true });
+    const retry = JSON.parse(await replace());
+    await assert.rejects(run("record_learn_session", { attemptId, learnSessionId: "late" }), /reservation/);
+    await run("record_learn_session", { attemptId: retry.attemptId, learnSessionId: "learn-session-02" });
     const jsonState = JSON.parse(await dispatchWorkstreamTool({ action: "json", slug: ws.slug }, repoDir));
     assert.equal(jsonState.learnSessionId, "learn-session-02");
+    assert.equal(jsonState.learnLaunchId, undefined);
 });
 
 test("extension.json registers bare keel-teach command without changing teach-me skill", () => {

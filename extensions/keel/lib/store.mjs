@@ -577,13 +577,34 @@ export async function recordDecision({
     });
 }
 
-export async function recordLearnSession({ cwd = process.cwd(), slug, learnSessionId }) {
-    if (!learnSessionId?.trim()) throw new Error("'learnSessionId' is required.");
+export async function reserveLearnSession({ cwd = process.cwd(), slug, learnSessionId }) {
+    const attemptId = randomBytes(16).toString("hex");
+    const ws = await mutateWorkstream({
+        cwd,
+        slug,
+        mutate(current) {
+            if (current.learnLaunchId) throw new Error("Learn launch pending. Check existing sessions before retrying.");
+            if ((current.learnSessionId ?? null) !== (learnSessionId ?? null)) {
+                throw new Error("Learn session changed. Refresh the workstream before launching.");
+            }
+            current.learnLaunchId = attemptId;
+        },
+    });
+    return { slug: ws.slug, attemptId, acquired: true };
+}
+
+export async function recordLearnSession({ cwd = process.cwd(), slug, learnSessionId, attemptId, spawnFailed = false }) {
+    if (spawnFailed !== true && !learnSessionId?.trim()) throw new Error("'learnSessionId' is required.");
+    if (spawnFailed === true && !attemptId) throw new Error("A failed Learn launch requires its attempt ID.");
     return mutateWorkstream({
         cwd,
         slug,
         mutate(ws) {
-            ws.learnSessionId = learnSessionId.trim();
+            if ((ws.learnLaunchId ?? null) !== (attemptId ?? null)) {
+                throw new Error("Learn reservation mismatch. Refresh the workstream before recording.");
+            }
+            if (spawnFailed !== true) ws.learnSessionId = learnSessionId.trim();
+            delete ws.learnLaunchId;
         },
     });
 }

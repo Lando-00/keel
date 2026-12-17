@@ -212,7 +212,7 @@ export function adviseSkills({
     ];
     if (policy.learn) {
         leanAutopilotChecklist.push(policy.teachMode === "interactive-session"
-            ? "Start an interactive Learn child session."
+            ? "Use Keel's teach-me skill to reuse or open a Learn chat as coordinator, or teach inline as a child."
             : "Use the Teach packet inline.");
         if (capabilities.porthole) leanAutopilotChecklist.push("Offer a Porthole walkthrough.");
     }

@@ -52,6 +52,7 @@
               "claim",
               "release",
               "reconcile",
+              "reserve_learn_session",
               "record_learn_session",
               "record_spike",
               "update_slice",
@@ -137,7 +138,7 @@
           },
           "learnSessionId": {
             "type": "string",
-            "description": "Session ID of the parallel Companion Teach child session."
+            "description": "For reserve_learn_session, omit on first launch or supply the confirmed unavailable prior ID. For record_learn_session, pass the new session ID and reserved attemptId, or spawnFailed with attemptId for a confirmed launch failure."
           },
           "strategy": {
             "type": "string",

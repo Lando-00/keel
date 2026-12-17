@@ -27,6 +27,7 @@ import {
     recordQuestion,
     recordSpike,
     releaseSlice,
+    reserveLearnSession,
     setPrStrategy,
     switchWorkstream,
     updateSliceStatus,
@@ -122,11 +123,15 @@ export async function dispatchWorkstreamTool(args = {}, cwd = process.cwd()) {
             const report = await reconcileWorkstream({ ...args, cwd });
             return args.format === "text" ? formatReconcileReport(report) : JSON.stringify(report, null, 2);
         }
+        case "reserve_learn_session":
+            return JSON.stringify(await reserveLearnSession({ cwd, slug: args.slug, learnSessionId: args.learnSessionId }));
         case "record_learn_session": {
             const ws = await recordLearnSession({
                 cwd,
                 slug: args.slug,
                 learnSessionId: args.learnSessionId,
+                attemptId: args.attemptId,
+                spawnFailed: args.spawnFailed,
             });
             return formatWorkstreamSummary(ws);
         }
@@ -318,17 +323,10 @@ export async function runTeachCommand(session, question = "") {
     await session.log("keel: starting companion teaching...", {
         ephemeral: true,
     });
-    const prompt = topic
-        ? [
-              "Load the `teach-me` skill from Keel (`keel:teach-me`) and follow its routing and teaching rules.",
-              "",
-              `Learner question or topic: ${topic}`,
-          ].join("\n")
-        : [
-              "Load the `teach-me` skill from Keel (`keel:teach-me`) and follow its routing and teaching rules.",
-              "",
-              "No specific question was passed. If an active workstream exists, orient me briefly on it and ask what I want to explore; otherwise ask what part of this codebase or conversation I want to understand.",
-          ].join("\n");
+    const request = topic
+        ? `Learner question or topic: ${topic}`
+        : "No specific question was passed. Briefly introduce the active workstream if available, then ask what I want to explore.";
+    const prompt = `Load Keel's \`teach-me\` skill (\`keel:teach-me\`). Follow its routing rules and keep the lesson read-only.\n\n${request}`;
 
     await session.send({ prompt });
     return { mode: "send", question: topic || null };

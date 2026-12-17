@@ -43,7 +43,7 @@ copilot plugin install porthole@porthole-marketplace
 | --- | --- |
 | **`/grill-docs [auto] <goal>`** | Sharpens plans while updating `GLOSSARY.md` & `docs/adr/`. In **`auto` mode** (`/grill-docs auto`), dispatches a multi-vendor **frontier subagent panel** to answer every technical/codebase question autonomously with cited `file:line` proof—surfacing **only** genuine human taste choices at the end! |
 | **`/keel <issue \| AB#id \| goal>`** | Plan slices, reserve isolated workers, and verify each PR on GitHub or Azure DevOps. |
-| **`/teach-me [topic]`** | Conversational, read-only codebase teaching (`/keel:teach-me` on CLI; recommended entry point is `/keel-teach`). Reuses one Learn child from an App orchestrator or teaches inline elsewhere. Canvas and Porthole are optional. |
+| **`/keel:teach-me [topic]`** | The skill behind `/keel-teach`. Ask about the code or discuss an alternative without changing the build. Canvas and Porthole are optional. |
 | **`/carve <pr \| branch>`** | Splits a **Big Prototype / Spike PR or branch** (GitHub or ADO) into 2–5 clean PRs with a 100%-accounted hunk ledger (`slice`, `rewrite`, `drop`), per-slice Autopilot child sessions, and a `stack-top` drift audit. |
 
 ### Slash Commands (Copilot App + Copilot CLI)
