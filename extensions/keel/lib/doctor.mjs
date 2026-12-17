@@ -1,91 +1,24 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
 import { runCommand } from "./command.mjs";
+import { discoverCompanions } from "./discovery.mjs";
 import { detectForge } from "./forge.mjs";
 import { auditWorktrees } from "./worktree.mjs";
 
-function copilotHome() {
-    return process.env.COPILOT_HOME || join(homedir(), ".copilot");
-}
-
-function inspectInstalledPlugins(home) {
-    const settingsPath = join(home, "settings.json");
-    let enabled = {};
-    if (existsSync(settingsPath)) {
-        try {
-            enabled = JSON.parse(readFileSync(settingsPath, "utf8")).enabledPlugins || {};
-        } catch {
-            enabled = {};
-        }
-    }
-
-    const installedRoot = join(home, "installed-plugins");
-    const checks = [
-        {
-            key: "mattpocock-skills",
-            path: join(installedRoot, "mattpocock", "mattpocock-skills", ".claude-plugin", "plugin.json"),
-            enabledKey: "mattpocock-skills@mattpocock",
-        },
-        {
-            key: "pstack",
-            path: join(installedRoot, "pstack-claude", "pstack", ".claude-plugin", "plugin.json"),
-            enabledKey: "pstack@pstack-claude",
-        },
-        {
-            key: "porthole",
-            path: join(installedRoot, "porthole-marketplace", "porthole", "plugin.json"),
-            enabledKey: "porthole@porthole-marketplace",
-        },
-    ];
-
-    return checks.map((c) => {
-        let version = null;
-        const installed = existsSync(c.path);
-        if (installed) {
-            try {
-                version = JSON.parse(readFileSync(c.path, "utf8")).version || "installed";
-            } catch {
-                version = "unreadable";
-            }
-        }
-        return {
-            name: c.key,
-            installed,
-            version,
-            enabled: enabled[c.enabledKey] !== false && installed,
-        };
-    });
-}
-
-function inspectPstackSheet(home) {
-    const sheetPath = join(home, "pstack-models.md");
-    if (!existsSync(sheetPath)) {
-        return {
-            exists: false,
-            path: sheetPath,
-            sessionHook: "default-on (sheet missing)",
-            advice:
-                "Run `/pstack:setup-pstack` in an interactive session when you want per-role pstack subagent models. Until then, Keel workflows run cleanly on the session/default model. Note: setting `session hook: off` in pstack-models.md disables pstack's auto-routing mandate, but also skips pstack's SessionStart role-line injection.",
-        };
-    }
-    const text = readFileSync(sheetPath, "utf8");
-    const hookOff = /^session hook:\s*off\s*$/m.test(text);
-    return {
-        exists: true,
-        path: sheetPath,
-        sessionHook: hookOff ? "off" : "on",
-        advice: hookOff
-            ? "pstack SessionStart routing is off; note that pstack's hook also skips injecting role lines when off."
-            : "pstack model sheet present and SessionStart hook active.",
-    };
-}
-
 export async function runDoctor(cwd = process.cwd()) {
-    const home = copilotHome();
-    const plugins = inspectInstalledPlugins(home);
-    const pstackSheet = inspectPstackSheet(home);
+    const home = process.env.COPILOT_HOME || join(homedir(), ".copilot");
+    const inventory = await discoverCompanions(cwd);
+    const exists = existsSync(join(home, "pstack-models.md"));
+    const pstackSheet = {
+        exists,
+        sessionHook: "not inspected",
+        advice: [
+            exists ? "Model sheet contents not inspected." : "Optional: run `/pstack:setup-pstack` to choose role models.",
+            ...inventory.warnings,
+        ].join(" "),
+    };
 
     const ghVersion = await runCommand("gh", ["--version"], { cwd, timeoutMs: 5_000 });
     const ghAvailable = ghVersion.ok;
@@ -116,11 +49,11 @@ export async function runDoctor(cwd = process.cwd()) {
     }
 
     return {
-        copilotHome: home,
+        copilotHome: process.env.COPILOT_HOME ? "$COPILOT_HOME" : "~/.copilot",
         ghAvailable,
         azAvailable,
         forge: forgeInfo,
-        plugins,
+        ...inventory,
         pstackSheet,
         repo: repoSection,
     };
