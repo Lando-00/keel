@@ -75,8 +75,13 @@ test("local session-only attachment uses the reservation and protects it from an
 });
 
 test("remote session-only attachment needs worker proof, not a local checkout", async t => {
-    const { run, git, baseSha, repoRoot } = await fixture(t);
+    const { run, git, baseSha, repoRoot, plan, record } = await fixture(t);
     git("push", "origin", "main");
+    const localOnly = await run("claim", { ...claim, launchMode: "remote" });
+    assert.equal(localOnly.acquired, false);
+    assert.match(localOnly.preflight.problems.join(" "), /no-push/);
+    assert.equal(await record(), undefined);
+    await plan([{ ...ticket, noPush: false }]);
     const a = await run("claim", { ...claim, launchMode: "remote" });
     const remote = await run("update_slice", { ...guard(a), childSessionId: "cloud", branch: "feature" });
     assert.equal(remote.childSessionId, "cloud");
@@ -97,7 +102,7 @@ test("remote session-only attachment needs worker proof, not a local checkout", 
 });
 
 test("remote recovery requires one matching session and never invents a local checkout or proof", async t => {
-    const { run, git, baseSha, repoRoot, record } = await fixture(t);
+    const { run, git, baseSha, repoRoot, record } = await fixture(t, [{ ...ticket, noPush: false }]);
     git("push", "origin", "main");
     const a = await run("claim", { ...claim, launchMode: "remote" });
     const worker = { sessionId: "cloud", status: "idle", branch: "feature", repoRoot,
@@ -131,7 +136,7 @@ test("untracked inputs, wrong repository and stale remote never reserve a worker
     assert.deepEqual(refused.preflight.missing, ["billing.mjs"]);
     assert.match(refused.preflight.problems.join(" "), /empty tree/);
     assert.equal(await record(), undefined);
-    await plan([{ ...ticket, newProject: true, requiredInputs: [], files: ["new.js"] }]);
+    await plan([{ ...ticket, noPush: false, newProject: true, requiredInputs: [], files: ["new.js"] }]);
     assert.equal((await run("claim", { ...claim, repoRoot: worktreePath })).acquired, false);
     const fresh = await run("claim", { ...claim, launchMode: "remote", repoRoot });
     assert.equal(fresh.acquired, true);

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { appendFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -65,6 +65,10 @@ test("local proof survives unrelated work but never unlocks a PR or hides source
     assert.equal(refreshed.state, "local_complete");
     assert.notEqual(refreshed.localCompletion.digest, done.localCompletion.digest);
     assert.notEqual(refreshed.verification, "passed");
+    rmSync(join(workspace, "billing.mjs"));
+    mkdirSync(join(workspace, "billing.mjs"));
+    assert.match(await tool("status"), /evidence_unreadable/);
+    assert.equal(keel("frontier").localCompleted.length, 0);
 });
 
 test("same-hypothesis retries stop before the two-round ceiling, including across CLI restarts", async t => {

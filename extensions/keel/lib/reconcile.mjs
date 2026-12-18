@@ -258,6 +258,9 @@ export function reconcile(ws, observations, externalObservations = {}, runtime) 
             add("pr_status", recordedPr, pr, "Confirm delivery status separately from verification and landing.");
         }
         if (rec.checks) classifyVerdict(rec.checks, obs, forge, add);
+        if (obs.evidenceProblem) {
+            add("evidence_unreadable", null, obs.evidenceProblem, `Inspect local evidence: ${obs.evidenceProblem}`);
+        }
         if (rec.localCompletion?.status === "current" && obs.localStatus === "stale") {
             add("local_drift", "current", "stale", "Recheck the checkout, local source and receipt. Do not redispatch.");
         }

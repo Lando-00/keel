@@ -69,10 +69,15 @@ export async function observeLocal(ws, observations) {
         if (!sameCheckout(record, observed)) continue;
         const cwd = observed.worktreePath;
         const baseSha = record.attempt.baseSha;
-        observed.localStatus = await localEvidenceStatus({
-            cwd, slice, baseSha, attemptId: record.attempt.id, localCompletion: record.localCompletion,
-        });
-        if (observed.dirty) observed.unrelatedPaths = await outsideChanges(cwd, slice, baseSha);
+        try {
+            const status = await localEvidenceStatus({
+                cwd, slice, baseSha, attemptId: record.attempt.id, localCompletion: record.localCompletion,
+            });
+            if (observed.dirty) observed.unrelatedPaths = await outsideChanges(cwd, slice, baseSha);
+            observed.localStatus = status;
+        } catch (error) {
+            observed.evidenceProblem = error.message;
+        }
     }
     return observations;
 }

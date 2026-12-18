@@ -108,7 +108,7 @@ Use `amend_ownership` with exact `files` and a reason before editing an addition
 
 Assign one evidence owner per slice. Give the worker an outcome, constraints and exit checks. Reuse current results and wait for one handoff unless a blocker, decision or invalidation needs attention. Use `record_retry` with a new `evidenceDigest` or a different `hypothesis` before each retry. Keel compares text, not meaning, and caps recorded retries at two across restarts.
 
-For explicit no-push work, use `complete_local` with the current attempt and revision, passing tests, a clean review, an outcome and a checkout-relative evidence file. Keel checks the pinned base, required inputs and fenced files, including untracked files. Changes to those inputs or the evidence file make local completion stale. Unrelated edits remain visible without reopening work. Local completion never unlocks Git dependencies.
+For explicit no-push work, set `noPush: true` on the slice and use a local worker. Remote claims cannot provide a local receipt. Use `complete_local` with the current attempt and revision, passing tests, a clean review, an outcome and a retained checkout-relative evidence file. Keel checks the pinned base, required inputs and fenced files, including untracked files. Changes to those inputs or the evidence file make local completion stale. Unrelated edits remain visible without reopening work. Local completion never unlocks Git dependencies.
 
 Published delivery requires a currently verified open PR or confirmed merge for every delivery slice. After a parent merges, retarget stacked PRs to the configured `baseBranch` on both forges. See [the execution guide](skills/keel/references/execute-and-ship.md).
 
