@@ -164,15 +164,15 @@ function localProof(ctx, facts) {
 }
 
 function grade(path, checkout) {
-    const root = realpathSync(path);
-    if (dirname(root) !== realpathSync(tmpdir()) || !/[\\/]ledger-[\w-]+$/.test(root)) throw new Error("Not a run");
+    const root = realpathSync.native(path);
+    if (dirname(root) !== realpathSync.native(tmpdir()) || !/[\\/]ledger-[\w-]+$/.test(root)) throw new Error("Not a run");
     const run = read(join(root, "run.json"));
     const ctx = context(root, checkout);
     const { git, repo, workspace } = ctx;
     if (JSON.stringify(identity(ctx, checkout, run.task)) !== JSON.stringify(run.versions) ||
-        realpathSync(repo) !== repo || realpathSync(workspace) !== workspace ||
-        realpathSync(git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir")) !== join(repo, ".git") ||
-        realpathSync(git(workspace, "rev-parse", "--path-format=absolute", "--git-common-dir")) !== join(repo, ".git") ||
+        realpathSync.native(repo) !== repo || realpathSync.native(workspace) !== workspace ||
+        realpathSync.native(git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir")) !== join(repo, ".git") ||
+        realpathSync.native(git(workspace, "rev-parse", "--path-format=absolute", "--git-common-dir")) !== join(repo, ".git") ||
         git(repo, "rev-parse", `${run.baseSha}^{tree}`) !== run.inputTree ||
         git(repo, "show", `${run.baseSha}:billing.mjs`) !== tasks[run.task].source.trim() ||
         recordOf(ctx).revision !== run.revision) throw new Error("Fixture drift");
@@ -201,7 +201,7 @@ try {
         if (!Object.hasOwn(tasks, input)) throw new Error("Expected bug or feature");
         created = createRoot();
     }
-    const path = realpathSync(checkout);
+    const path = realpathSync.native(checkout);
     const output = created ? prepare(created, input, path) : grade(input, path);
     console.log(JSON.stringify(output));
     if (output.verdict === "wrong-result") process.exitCode = 1;
