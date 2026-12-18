@@ -49,8 +49,9 @@ export function formatWorkstreamSummary(ws, frontier, report) {
             const state = reason ? `waiting: ${reason}` : rec?.state || "planned";
             const parents = item?.waitingOn?.length ? ` (needs ${item.waitingOn.join(", ")})` : "";
             const pr = rec?.prUrl || (rec?.prNumber ? `PR #${rec.prNumber}` : "");
+            const receipt = rec?.attempt?.releasedAt ? null : rec?.attempt?.delivery?.status;
             lines.push(
-                `    [${state}] ${s.sliceId}: ${s.title}${pr ? ` (${pr})` : ""}${parents}`,
+                `    [${state}] ${s.sliceId}: ${s.title}${pr ? ` (${pr})` : ""}${parents}${receipt ? ` (delivery: ${receipt})` : ""}`,
             );
         }
     }

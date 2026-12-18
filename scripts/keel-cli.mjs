@@ -3,6 +3,7 @@
 // non-SDK scripts, and automated verification.
 
 import { parseArgs } from "node:util";
+import { loadedAdapter } from "../extensions/keel/lib/provenance.mjs";
 
 import {
     dispatchAdviseTool,
@@ -25,6 +26,7 @@ const { values, positionals } = parseArgs({
         spike: { type: "string" },
         slice: { type: "string" },
         mode: { type: "string" },
+        "launch-mode": { type: "string" },
         head: { type: "string" },
         force: { type: "boolean", default: false },
     },
@@ -42,6 +44,7 @@ if (values.base) payload.baseRef = values.base;
 if (values.spike) payload.spikeRef = values.spike;
 if (values.slice) payload.sliceId = values.slice;
 if (values.mode) payload.mode = values.mode;
+if (values["launch-mode"] !== undefined) payload.launchMode = values["launch-mode"];
 if (values.head) payload.headRef = values.head;
 if (values.force) payload.force = true;
 
@@ -62,7 +65,7 @@ try {
     if (domain === "doctor") {
         output = await dispatchWorkstreamTool({ action: "doctor" }, cwd);
     } else if (workitem) {
-        output = await dispatchWorkstreamTool(payload, cwd);
+        output = await dispatchWorkstreamTool(payload, cwd, loadedAdapter("cli", dispatchWorkstreamTool));
     } else if (domain === "worktree" || domain === "wt") {
         output = await dispatchWorktreeTool(payload, cwd);
     } else if (domain === "advise") {
