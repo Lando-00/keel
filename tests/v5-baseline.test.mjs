@@ -20,7 +20,19 @@ function invoke(action, input, checkout, status) {
     return JSON.parse(result.stdout);
 }
 
-function prepare(t, task, checkout) {
+function isolatedCheckout(t, revision) {
+    const root = createRoot();
+    cleanup(t, root);
+    const checkout = join(root, "keel");
+    const { git } = context(root, checkout);
+    // Use the grader's Git settings for checkout too, including Windows line endings.
+    git(root, "init", checkout);
+    git(checkout, "fetch", "--depth=1", "--no-tags", here, revision);
+    git(checkout, "checkout", "--detach", "FETCH_HEAD");
+    return checkout;
+}
+
+function prepare(t, task, checkout = isolatedCheckout(t, "HEAD")) {
     const run = invoke("prepare", task, checkout, 0);
     cleanup(t, run.root);
     const ctx = context(run.root, checkout);
@@ -34,7 +46,7 @@ function check(ctx) {
 }
 
 test("wrong worker output is not a fixture error, and mismatched inputs cannot be graded", t => {
-    const ctx = prepare(t, "bug", here);
+    const ctx = prepare(t, "bug");
     const { workspace, grade, root } = ctx;
     writeFileSync(join(workspace, "billing.mjs"), tasks.feature.source);
     check(ctx);
@@ -51,7 +63,7 @@ test("wrong worker output is not a fixture error, and mismatched inputs cannot b
 });
 
 test("a passing but empty regression check is not feature evidence", t => {
-    const ctx = prepare(t, "feature", here);
+    const ctx = prepare(t, "feature");
     appendFileSync(join(ctx.workspace, "billing.mjs"),
         "export const total = rows => rows.reduce((sum, r) => sum + charge(r.price, r.units), 0);\n");
     writeFileSync(join(ctx.workspace, "total.check.mjs"), "");
@@ -64,15 +76,12 @@ test("a passing but empty regression check is not feature evidence", t => {
 test("v0.4.0 characterization against the pinned release only", async t => {
     const root = createRoot();
     cleanup(t, root);
-    const checkout = join(root, "keel");
-    const { git, run } = context(root, checkout);
+    const { git, run } = context(root, here);
     if (run(here, "git", ["cat-file", "-e", `${release}^{commit}`]).status !== 0) {
         assert.equal(git(here, "rev-parse", "--is-shallow-repository"), "true");
         return t.skip("Shallow checkout lacks v0.4.0; no network fetch");
     }
-    git(root, "init", checkout);
-    git(checkout, "fetch", "--depth=1", "--no-tags", here, release);
-    git(checkout, "checkout", "--detach", release);
+    const checkout = isolatedCheckout(t, release);
 
     await t.test("empty remote incorrectly claims; a local-only base can materialize the fix", t => {
         const ctx = prepare(t, "bug", checkout);
