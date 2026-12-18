@@ -15,7 +15,7 @@ const ticket = { sliceId: "a", title: "Billing", files: ["billing.mjs"], require
 const second = { sliceId: "b", title: "Other", files: ["other.js"] };
 
 async function fixture(t, slices = [ticket], empty = false) {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), "keel-dispatch-")));
+    const root = realpathSync.native(mkdtempSync(join(tmpdir(), "keel-dispatch-")));
     t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 3 }));
     const repoRoot = join(root, "repo");
     const worktreePath = join(root, "worker");
