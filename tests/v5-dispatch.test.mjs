@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -12,6 +12,7 @@ const exec = promisify(execFile);
 const claim = { sliceId: "a", attemptId: "first", expectedRevision: 0, launchMode: "local" };
 const guard = record => ({ sliceId: record.sliceId, attemptId: record.attempt.id, expectedRevision: record.revision });
 const ticket = { sliceId: "a", title: "Billing", files: ["billing.mjs"], requiredInputs: ["billing.mjs"], noPush: true };
+const second = { sliceId: "b", title: "Other", files: ["other.js"] };
 
 async function fixture(t, slices = [ticket], empty = false) {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "keel-dispatch-")));
@@ -46,6 +47,82 @@ async function fixture(t, slices = [ticket], empty = false) {
     const record = async () => (await run("json")).sliceRecords.a;
     return { run, record, plan, repoRoot, worktreePath, git, baseSha: git("rev-parse", "HEAD") };
 }
+
+test("isolated claims reject main and reserve aliased paths under the same lock", async t => {
+    const { run, git, repoRoot, worktreePath } = await fixture(t, [ticket, second]);
+    const alias = `${worktreePath}-alias`;
+    git("worktree", "add", "-b", "worker", worktreePath, "HEAD");
+    symlinkSync(worktreePath, alias, "junction");
+    assert.equal((await run("claim", { ...claim, worktreePath: repoRoot })).acquired, false);
+    const race = await Promise.all([run("claim", { ...claim, worktreePath }),
+        run("claim", { ...claim, sliceId: "b", attemptId: "second", worktreePath: alias })]);
+    assert.equal(race.filter(r => r.acquired).length, 1);
+    assert.match(race.find(r => !r.acquired).preflight.problems.join(" "), /reserved/);
+});
+
+test("local session-only attachment uses the reservation and protects it from another worker", async t => {
+    const { run, git, worktreePath, repoRoot } = await fixture(t, [ticket, second]);
+    const a = await run("claim", { ...claim, worktreePath });
+    const b = await run("claim", { ...claim, sliceId: "b", attemptId: "second" });
+    git("worktree", "add", "-b", "worker", worktreePath, "HEAD");
+    const alias = `${worktreePath}-alias`;
+    symlinkSync(worktreePath, alias, "junction");
+    await assert.rejects(run("update_slice", { ...guard(b), worktreePath: alias }), /reserved|ambiguous/);
+    await assert.rejects(run("update_slice", { ...guard(b), worktreePath: repoRoot }), /primary|main/);
+    const attached = await run("update_slice", { ...guard(a), childSessionId: "local" });
+    assert.equal(attached.worktreePath, worktreePath);
+    assert.equal(attached.branch, "worker");
+});
+
+test("remote session-only attachment needs worker proof, not a local checkout", async t => {
+    const { run, git, baseSha, repoRoot } = await fixture(t);
+    git("push", "origin", "main");
+    const a = await run("claim", { ...claim, launchMode: "remote" });
+    const remote = await run("update_slice", { ...guard(a), childSessionId: "cloud", branch: "feature" });
+    assert.equal(remote.childSessionId, "cloud");
+    assert.equal(remote.branch, "feature");
+    assert.ok(!remote.worktreePath);
+    assert.equal(remote.attempt.workerReady, false);
+    await assert.rejects(run("update_slice", { ...guard(remote), workerFinished: true }), /proof/);
+    const workerProof = { sessionId: "cloud", branch: "feature", headSha: baseSha, inputs: ["billing.mjs"] };
+    for (const bad of [{ inputs: [] }, { headSha: git("rev-parse", "HEAD^") }, { sessionId: "other" }]) {
+        await assert.rejects(run("update_slice", { ...guard(remote), workerProof: { ...workerProof, ...bad } }), /proof/i);
+    }
+    const ready = await run("update_slice", { ...guard(remote), workerProof });
+    assert.equal(ready.attempt.workerReady, true);
+    const session = { sessionId: "cloud", status: "idle", branch: "feature", repoRoot,
+        attemptId: "first", sliceId: "a", baseSha };
+    const report = await run("reconcile", { externalObservations: { sessions: { first: [session] } } });
+    assert.ok(!report.findings.some(f => ["missing_branch", "confirm_worker"].includes(f.code)));
+});
+
+test("remote recovery requires one matching session and never invents a local checkout or proof", async t => {
+    const { run, git, baseSha, repoRoot, record } = await fixture(t);
+    git("push", "origin", "main");
+    const a = await run("claim", { ...claim, launchMode: "remote" });
+    const worker = { sessionId: "cloud", status: "idle", branch: "feature", repoRoot,
+        attemptId: "first", sliceId: "a", baseSha };
+    const recover = (session, revision = a.revision) => run("reconcile", { apply: true,
+        expectedRevisions: { a: revision }, externalObservations: { sessions: { first: [session] } } });
+    for (const bad of [{ baseSha: null }, { repoRoot: null }, { worktreePath: repoRoot }, { sliceId: "b" }]) {
+        assert.deepEqual((await recover({ ...worker, ...bad })).applied, []);
+    }
+    const sessionOnly = { ...worker, branch: undefined };
+    assert.equal((await recover(sessionOnly)).applied.length, 1);
+    const partial = await record();
+    assert.equal(partial.childSessionId, "cloud");
+    assert.ok(!partial.branch);
+    assert.deepEqual((await recover(sessionOnly, partial.revision)).applied, []);
+    assert.equal((await recover(worker, partial.revision)).applied.length, 1);
+    const saved = await record();
+    assert.equal(saved.childSessionId, "cloud");
+    assert.equal(saved.branch, "feature");
+    assert.ok(!saved.worktreePath);
+    assert.equal(saved.attempt.workerReady, false);
+    assert.deepEqual((await recover(worker, saved.revision)).applied, []);
+    assert.deepEqual((await recover({ ...worker, branch: "renamed" }, saved.revision)).applied, []);
+    assert.equal((await run("claim", claim)).acquired, false);
+});
 
 test("untracked inputs, wrong repository and stale remote never reserve a worker", async t => {
     const { run, record, plan, git, repoRoot, worktreePath } = await fixture(t, [ticket], true);

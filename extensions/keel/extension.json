@@ -214,6 +214,17 @@
           "files": { "type": "array", "items": { "type": "string" }, "description": "Exact additional ticket paths for amend_ownership. Requires reason, attemptId and expectedRevision." },
           "deliveryKey": { "type": "string", "description": "Use the pending attempt.delivery.key on update_slice. Never resend after a missing receipt." },
           "deliveryStatus": { "type": "string", "enum": ["confirmed", "failed", "uncertain"], "description": "Host receipt for the launch. Timeout is uncertain, not a confirmed stop." },
+          "workerProof": {
+            "type": "object",
+            "description": "Remote worker report before editing. Confirm actual checkout HEAD and all required inputs. Wait for attempt.workerReady before editing.",
+            "properties": {
+              "sessionId": { "type": "string" },
+              "branch": { "type": "string" },
+              "headSha": { "type": "string" },
+              "inputs": { "type": "array", "items": { "type": "string" } }
+            },
+            "required": ["sessionId", "branch", "headSha", "inputs"]
+          },
           "childSessionId": { "type": "string" },
           "attemptId": { "type": "string", "description": "Unique assignment ID. Reuse only for the same attempt." },
           "expectedRevision": { "type": "integer", "minimum": 0, "description": "Current slice revision for claim, update_slice or release. Initially zero." },
