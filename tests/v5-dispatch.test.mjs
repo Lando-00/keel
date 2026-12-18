@@ -83,6 +83,7 @@ test("remote session-only attachment needs worker proof, not a local checkout", 
     assert.equal(remote.branch, "feature");
     assert.ok(!remote.worktreePath);
     assert.equal(remote.attempt.workerReady, false);
+    await assert.rejects(run("update_slice", { ...guard(remote), workerFinished: true }), /proof/);
     const workerProof = { sessionId: "cloud", branch: "feature", headSha: baseSha, inputs: ["billing.mjs"] };
     for (const bad of [{ inputs: [] }, { headSha: git("rev-parse", "HEAD^") }, { sessionId: "other" }]) {
         await assert.rejects(run("update_slice", { ...guard(remote), workerProof: { ...workerProof, ...bad } }), /proof/i);
@@ -93,6 +94,34 @@ test("remote session-only attachment needs worker proof, not a local checkout", 
         attemptId: "first", sliceId: "a", baseSha };
     const report = await run("reconcile", { externalObservations: { sessions: { first: [session] } } });
     assert.ok(!report.findings.some(f => ["missing_branch", "confirm_worker"].includes(f.code)));
+});
+
+test("remote recovery requires one matching session and never invents a local checkout or proof", async t => {
+    const { run, git, baseSha, repoRoot, record } = await fixture(t);
+    git("push", "origin", "main");
+    const a = await run("claim", { ...claim, launchMode: "remote" });
+    const worker = { sessionId: "cloud", status: "idle", branch: "feature", repoRoot,
+        attemptId: "first", sliceId: "a", baseSha };
+    const recover = (session, revision = a.revision) => run("reconcile", { apply: true,
+        expectedRevisions: { a: revision }, externalObservations: { sessions: { first: [session] } } });
+    for (const bad of [{ baseSha: null }, { repoRoot: null }, { worktreePath: repoRoot }, { sliceId: "b" }]) {
+        assert.deepEqual((await recover({ ...worker, ...bad })).applied, []);
+    }
+    const sessionOnly = { ...worker, branch: undefined };
+    assert.equal((await recover(sessionOnly)).applied.length, 1);
+    const partial = await record();
+    assert.equal(partial.childSessionId, "cloud");
+    assert.ok(!partial.branch);
+    assert.deepEqual((await recover(sessionOnly, partial.revision)).applied, []);
+    assert.equal((await recover(worker, partial.revision)).applied.length, 1);
+    const saved = await record();
+    assert.equal(saved.childSessionId, "cloud");
+    assert.equal(saved.branch, "feature");
+    assert.ok(!saved.worktreePath);
+    assert.equal(saved.attempt.workerReady, false);
+    assert.deepEqual((await recover(worker, saved.revision)).applied, []);
+    assert.deepEqual((await recover({ ...worker, branch: "renamed" }, saved.revision)).applied, []);
+    assert.equal((await run("claim", claim)).acquired, false);
 });
 
 test("untracked inputs, wrong repository and stale remote never reserve a worker", async t => {

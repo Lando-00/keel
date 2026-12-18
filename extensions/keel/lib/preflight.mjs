@@ -1,5 +1,5 @@
 import { existsSync, lstatSync, realpathSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { assertValidGitRef, canonicalComparePath, isValidGitOid, runCommand } from "./command.mjs";
 import { resolveRepoTopology } from "./topology.mjs";
 
@@ -10,6 +10,24 @@ function git(cwd, ...args) {
 async function tip(cwd, ref) {
     const result = await git(cwd, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`);
     return result.ok && isValidGitOid(result.stdout) ? result.stdout.trim() : null;
+}
+
+function physicalPath(path) {
+    const tail = [];
+    let parent = resolve(path);
+    while (!existsSync(parent)) {
+        if (dirname(parent) === parent) throw new Error("Worker checkout has no accessible parent.");
+        tail.unshift(basename(parent));
+        parent = dirname(parent);
+    }
+    return join(realpathSync.native(parent), ...tail);
+}
+
+export function reservedCheckout(records, sliceId, path) {
+    if (!path) return false;
+    const key = canonicalComparePath(path);
+    return records.some(other => other.sliceId !== sliceId && !other.attempt?.releasedAt &&
+        [other.worktreePath, other.attempt?.preflight?.worktreePath].some(item => canonicalComparePath(item) === key));
 }
 
 export async function inspectLaunch(topology, slice, ready, { launchMode, repoRoot, worktreePath, baseSha, targetBranch }) {
@@ -29,10 +47,17 @@ export async function inspectLaunch(topology, slice, ready, { launchMode, repoRo
     if (repoRoot !== undefined && canonicalComparePath(repoRoot) !== canonicalComparePath(root)) {
         problems.push("wrong repository");
     }
-    if (worktreePath !== undefined && (typeof worktreePath !== "string" || !isAbsolute(worktreePath) ||
-        (existsSync(worktreePath) && !topology.worktrees.some(tree =>
-            canonicalComparePath(tree.path) === canonicalComparePath(worktreePath) && tree.head === pinnedSha)))) {
-        problems.push("wrong worker checkout");
+    if (worktreePath !== undefined) {
+        if (mode === "remote" || typeof worktreePath !== "string" || !isAbsolute(worktreePath)) {
+            throw new Error("worktreePath requires an absolute local checkout path.");
+        }
+        worktreePath = physicalPath(worktreePath);
+        const key = canonicalComparePath(worktreePath);
+        if (key === canonicalComparePath(root)) problems.push("primary checkout is not isolated");
+        if (existsSync(worktreePath) && !topology.worktrees.some(tree =>
+            canonicalComparePath(tree.path) === key && tree.head === pinnedSha && tree.branch && !tree.prunable)) {
+            problems.push("wrong worker checkout");
+        }
     }
     const ref = `refs/heads/${branch}`;
     const [tree, remote] = await Promise.all([
@@ -87,6 +112,9 @@ export async function checkWorker(attempt, worktreePath, branch, previousHead, p
     if (!worktreePath || !isAbsolute(worktreePath) || !existsSync(worktreePath)) throw new Error("Missing worker checkout.");
     const topology = await resolveRepoTopology(worktreePath);
     const path = realpathSync.native(worktreePath);
+    if (canonicalComparePath(path) === canonicalComparePath(pin.repoRoot)) {
+        throw new Error("The primary checkout is not an isolated worker.");
+    }
     const tree = topology.worktrees?.find(item => canonicalComparePath(item.path) === canonicalComparePath(path));
     if (!tree?.branch || tree.prunable || tree.detached || (branch && tree.branch !== branch) ||
         canonicalComparePath(topology.mainRepoRoot) !== canonicalComparePath(pin.repoRoot) ||
