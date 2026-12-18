@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { appendFileSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -9,13 +10,17 @@ import { attemptId, context, createRoot, read, release, sliceId, tasks } from ".
 
 const here = fileURLToPath(new URL("../", import.meta.url));
 const runner = join(here, "scripts", "evaluate-autopilot.mjs");
+// Git reports the long Windows checkout path even when TEMP uses RUNNER~1.
+const temp = realpathSync.native(tmpdir());
 
 function cleanup(t, root) {
     t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 3 }));
 }
 
 function invoke(action, input, checkout, status) {
-    const result = spawnSync(process.execPath, [runner, action, input, checkout], { encoding: "utf8", timeout: 120000 });
+    const result = spawnSync(process.execPath, [runner, action, input, realpathSync.native(checkout)], {
+        encoding: "utf8", timeout: 120000, env: { ...process.env, TEMP: temp, TMP: temp, TMPDIR: temp },
+    });
     assert.equal(result.status, status, result.stdout + result.stderr);
     return JSON.parse(result.stdout);
 }
