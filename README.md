@@ -110,7 +110,7 @@ Published delivery requires a currently verified open PR or confirmed merge for 
 
 ### Built-In Interactive Canvases (Copilot App)
 
-- **`skill-flow-atlas`** shows the v0.4.0 workflow, including claims, recovery, join rules and verification. Step through standard delivery, a spike with optional Learn, a regression or Azure DevOps recovery.
+- **`skill-flow-atlas`** shows the v0.5.0 workflow, including claims, recovery, join rules and verification. Step through standard delivery, a spike with optional Learn, a regression or Azure DevOps recovery.
 - **`keel-learn`** shows architecture diagrams, `GLOSSARY.md` concept cards and recall questions when requested.
 
 ---

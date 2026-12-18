@@ -4,7 +4,7 @@ description: "Grill a plan or feature while maintaining GLOSSARY.md and ADRs; su
 user-invocable: true
 metadata:
   author: Lando-00
-  version: 0.4.0
+  version: 0.5.0
 ---
 
 # Grill Docs

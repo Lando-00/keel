@@ -239,7 +239,15 @@ export function reconcile(ws, observations, externalObservations = {}, runtime) 
             add("pr_status", recordedPr, pr, "Confirm delivery status separately from verification and landing.");
         }
         if (rec.checks) classifyVerdict(rec.checks, obs, forge, add);
-        classifyCheckout(rec, obs, add);
+        if (rec.localCompletion?.status === "current" && obs.localStatus === "stale") {
+            add("local_drift", "current", "stale", "Recheck the checkout, local source and receipt. Do not redispatch.");
+        }
+        if (obs.localStatus === "current") {
+            if (obs.unrelatedPaths?.length) add("unrelated_changes", null, obs.unrelatedPaths,
+                `Preserve unrelated changes: ${obs.unrelatedPaths.join(", ")}.`);
+        } else {
+            classifyCheckout(rec, obs, add);
+        }
     }
     const candidates = (observations.unmatchedWorktrees ?? []).filter((wt) => wt.branch?.startsWith("keel/"));
     for (const { path, branch, headSha, dirty } of candidates.sort(byPath)) {

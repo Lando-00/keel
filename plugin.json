@@ -1,7 +1,7 @@
 {
   "name": "keel",
   "description": "Coordinate long-running Copilot work across GitHub and Azure DevOps. Start with /keel-help for setup, advice, teaching and recovery.",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "author": {
     "name": "Lando-00",
     "url": "https://github.com/Lando-00"
