@@ -10,10 +10,10 @@ Keep ambiguous reservations. For a unique match, use `reconcile` with explicit a
 
 ## 2. Claim before launch
 
-1. Refresh the configured workstream base. Check `frontier` for candidates. A single unmerged parent must have a published, currently verified tip. For multiple parents, wait until the refreshed base contains every confirmed landing commit, including squash results.
+1. Refresh the configured workstream base. Check `frontier` for candidates. A single unmerged parent must have a published, currently verified tip. For multiple parents, wait until the refreshed base contains every confirmed landing commit, including squash results. Run `preflight` with the expected project root, intended local or remote launch and the loaded skill's version. Compare the reported checkout, branch, pinned tree, remote and required inputs. Never copy or commit missing files automatically. If the remote lacks local inputs, offer an explicit local run or a user-created baseline.
 2. Call `claim` with a unique attempt ID and current slice revision. The claim pins the base and reserves a worker slot and all exclusive resources together. The default cap is two. Only `acquired: true` permits a launch. A replay never authorizes another worker.
 3. Generate the ticket packet after claiming. Pass the pinned base and attempt identity to one isolated worker. With `create_session`, use a coordinated App worktree session in Autopilot mode on the pinned branch. Otherwise use `keel_worktree` to ensure a sibling worktree and launch a CLI `task` worker there. Without either capability, hand off the packet manually.
-4. Confirm the checkout starts at the pinned revision. Record the worker identity, branch and path with `update_slice` under that attempt and the latest revision. Reconcile any uncertain result before retrying.
+4. Confirm the checkout starts at the pinned revision and has its required inputs before editing. Remote workers must report that check from their own checkout. Record the worker identity, branch, path and delivery receipt with `update_slice` under the same attempt, delivery key and latest revision. Missing receipts remain uncertain. Reconcile instead of retrying a launch. On resume compare runtime versions with the loaded skill, not the latest marketplace listing.
 
 For `/keel-teach` or Learn opt-in, follow [Keel Teach](../../teach-me/SKILL.md) to reuse or open a Learn chat as coordinator, or teach inline elsewhere. Never wait for a lesson to finish before continuing delivery.
 
@@ -27,7 +27,7 @@ Start with the narrowest reproduction and a relevant smoke check. Expand coverag
 
 Reserve the desktop as an exclusive resource for one measurement owner. For speed claims, name the signal, warm up, pair before and after samples and report their spread. Cutting redundant window moves from 54 to zero does not prove higher FPS.
 
-Record the hypothesis and evidence digest before each self-fix. Retry only with new evidence or a materially different hypothesis. Stop on a repeat or at the planned limit, never more than two retries per slice across attempts. Escalate with the failing check.
+Use `record_retry` before each self-fix. Retry only with a new evidence digest or a materially different hypothesis. Stop on a repeat or at the planned limit, never more than two retries per slice across attempts. Escalate with the failing check.
 
 For explicit no-push work, stop before publication. Do not copy, commit or push local changes without authorization. Use `complete_local` with the current attempt and revision, no-push confirmation, passing checks, review summary, outcome and a nonempty evidence file in the checkout. Record the tested source digest. If the pinned base, required inputs, fence or receipt changes, replace stale proof with fresh checks. Show unrelated edits without dispatching another worker.
 

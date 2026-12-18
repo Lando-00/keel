@@ -14,11 +14,14 @@ function matches(record, live) {
         refFields.every(key => record[key] === live[key]);
 }
 
-export function deriveLegacyState({ implementation, pr, verification }) {
+export function deriveLegacyState({ implementation, pr, verification, localCompletion }) {
     if (pr === "merged") return "merged";
     if (implementation === "blocked") return "blocked";
     if (verification === "passed") return "verified";
     if (pr === "open") return "pr_open";
+    if (implementation === "done" && localCompletion) {
+        return localCompletion.status === "current" ? "local_complete" : "local_stale";
+    }
     return implementation === "planned" ? "planned" : "in_progress";
 }
 

@@ -100,9 +100,13 @@ node scripts/keel-cli.mjs workitem --action reconcile
 
 Pass structured fields with `--json`. To apply reviewed session attachments or verdict demotions, supply `apply: true` and `expectedRevisions`. Keep uncertain claims until you have evidence. Use `release` only for a confirmed failed launch or stopped worker.
 
-`frontier` suggests candidates. Call `claim` with the slice, attempt ID and current revision. Launch only on `acquired: true`. Use `update_slice` with that attempt and the latest revision. Keel audits the committed diff, including both paths of a rename. Record implementation, PR status and verification separately. Changing the target, base SHA or head SHA requires fresh checks.
+`frontier` suggests candidates. Declare `requiredInputs` separately from writable paths. Use `newProject: true` for an intentionally empty tree. Check `preflight` with `repoRoot` and `launchMode` (`local` or `remote`). Local mode shows a cached remote tip. Remote mode checks the actual origin. Pass the same inputs to `claim` with the attempt ID and current revision. Only `acquired: true` allows a launch.
 
-Assign one evidence owner per slice. Give the worker an outcome, constraints and exit checks. Reuse current results and wait for one handoff unless a blocker, decision or invalidation needs attention. Allow at most two self-fix retries across restarts, each with new evidence or a different hypothesis.
+Attach the session with `update_slice` and the latest revision. Record the attempt's delivery key and confirmed, failed or uncertain status. A missing response is not a failed launch. Copilot owns the transport and its reminders. Keel cannot guarantee delivery or suppress host notifications. Use `reconcile` before retrying and inspect any version mismatch. Pass `loadedSkillVersion` from the loaded skill when known.
+
+Use `amend_ownership` with exact `files` and a reason before editing an additional path. The limit is three uncontested paths per slice, within the allowed scope. Keel audits the committed diff, including both paths of a rename. Changing the target, base or head requires fresh checks.
+
+Assign one evidence owner per slice. Give the worker an outcome, constraints and exit checks. Reuse current results and wait for one handoff unless a blocker, decision or invalidation needs attention. Use `record_retry` with a new `evidenceDigest` or a different `hypothesis` before each retry. Keel compares text, not meaning, and caps recorded retries at two across restarts.
 
 For explicit no-push work, use `complete_local` with the current attempt and revision, passing tests, a clean review, an outcome and a checkout-relative evidence file. Keel checks the pinned base, required inputs and fenced files, including untracked files. Changes to those inputs or the evidence file make local completion stale. Unrelated edits remain visible without reopening work. Local completion never unlocks Git dependencies.
 

@@ -38,6 +38,7 @@ test("local proof survives unrelated work but never unlocks a PR or hides source
     await assert.rejects(tool("complete_local", { ...proof, evidencePath: "../outside" }));
     const done = JSON.parse(await tool("complete_local", proof));
     assert.equal(done.localCompletion.status, "current");
+    assert.equal(done.state, "local_complete");
     assert.equal(done.implementation, "done");
     assert.notEqual(done.verification, "passed");
     assert.ok(done.attempt.releasedAt);
@@ -54,9 +55,16 @@ test("local proof survives unrelated work but never unlocks a PR or hides source
     keel("reconcile", apply);
     const stale = keel("json").sliceRecords[sliceId];
     assert.equal(stale.localCompletion.status, "stale");
+    assert.equal(stale.state, "local_stale");
     assert.equal(stale.revision, done.revision + 1);
     await assert.rejects(tool("complete_local", { ...proof, expectedRevision: stale.revision }));
     assert.equal(keel("frontier").ready.length, 0);
+    rmSync(join(workspace, "personal.txt"));
+    assert.equal(run(workspace, process.execPath, ["check.mjs"]).status, 0);
+    const refreshed = keel("complete_local", { ...proof, expectedRevision: stale.revision });
+    assert.equal(refreshed.state, "local_complete");
+    assert.notEqual(refreshed.localCompletion.digest, done.localCompletion.digest);
+    assert.notEqual(refreshed.verification, "passed");
 });
 
 test("same-hypothesis retries stop before the two-round ceiling, including across CLI restarts", async t => {

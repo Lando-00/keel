@@ -1,7 +1,7 @@
 import { canonicalComparePath, runCommand } from "./command.mjs";
 import { pathsOutsideFence } from "./fencing.mjs";
 import { formatHandoff, localEvidence, localEvidenceStatus, reusableEvidence, retryDecision } from "./evidence.mjs";
-import { transition } from "./state-machine.mjs";
+import { normalizeRecord, transition } from "./state-machine.mjs";
 
 export function recordRetry(slice, record, request) {
     const { expectedRevision, attemptId, hypothesis, evidenceDigest } = request;
@@ -51,11 +51,13 @@ export async function finishLocal(slice, record, observation, request) {
     if (reusableEvidence(previous, proof)) return record;
     const outside = await outsideChanges(cwd, slice, baseSha);
     if (outside.length) throw new Error(`Local changes outside the file fence: ${outside.join(", ")}`);
-    const next = transition(record, { type: "finish", attemptId, expectedRevision }, { now: new Date().toISOString() });
+    const next = previous?.status === "stale" && record.implementation === "done" && record.attempt.releasedAt
+        ? { ...record, revision: record.revision + 1 }
+        : transition(record, { type: "finish", attemptId, expectedRevision }, { now: new Date().toISOString() });
     const handoff = formatHandoff({
         ...proof, limits: request.limits ?? "Local only, no PR verification", decisions: request.decisions ?? "None reported",
     });
-    return { ...next, localCompletion: proof, handoff };
+    return normalizeRecord({ ...next, localCompletion: proof, handoff });
 }
 
 export async function observeLocal(ws, observations) {

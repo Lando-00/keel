@@ -1745,7 +1745,7 @@ export async function reconcileWorkstream({
                         if (current.localCompletion?.status !== "current") continue;
                         const live = await observeLiveGit(cwd, ws);
                         if (live.slices[sliceId]?.localStatus === "current") continue;
-                        current = { ...current, localCompletion: { ...current.localCompletion, status: "stale" } };
+                        current = normalizeRecord({ ...current, localCompletion: { ...current.localCompletion, status: "stale" } });
                         actions.push("local_drift");
                     } else if (finding.code === "verdict_drift") {
                         const norm = normalizeRecord(current);
