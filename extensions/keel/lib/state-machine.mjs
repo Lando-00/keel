@@ -61,6 +61,17 @@ function invalidate(record) {
     record.verification = "stale";
 }
 
+export function recordDelivery(attempt, key, status) {
+    const delivery = attempt?.delivery;
+    if (!delivery || key !== delivery.key || !["confirmed", "failed", "uncertain"].includes(status)) {
+        throw new Error("A matching deliveryKey and confirmed, failed or uncertain deliveryStatus are required.");
+    }
+    if (!["pending", "uncertain", status].includes(delivery.status)) {
+        throw new Error("Cannot overwrite a final delivery receipt.");
+    }
+    return { ...attempt, delivery: { key, status } };
+}
+
 function verify(record, event, evidence, drift = false) {
     const carveRequired = evidence.carveRequired || record.carveRequired;
     if (!matches(event, evidence) || evidence.dirty === true) {
@@ -200,10 +211,14 @@ export function transition(record, event, evidence = {}) {
             next.implementation = "done";
             break;
         case "release":
-            if (evidence.workerStopped !== true && (evidence.spawnFailed !== true || next.childSessionId)) {
+            if (evidence.workerStopped !== true && (evidence.spawnFailed !== true || next.childSessionId ||
+                next.attempt.delivery?.status === "confirmed")) {
                 throw new Error("Confirm failed spawn or stopped worker before release.");
             }
             next.attempt = { ...next.attempt, releasedAt: timestamp(evidence) };
+            if (evidence.spawnFailed && !evidence.workerStopped && next.attempt.delivery) {
+                next.attempt = recordDelivery(next.attempt, next.attempt.delivery.key, "failed");
+            }
             next.implementation = evidence.spawnFailed && !next.childSessionId && !next.branch &&
                 !next.worktreePath && !next.headSha && next.pr === "none" ? "planned" : "blocked";
             break;

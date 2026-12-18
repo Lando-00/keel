@@ -199,6 +199,7 @@ export function computeFrontier(ws, observations = {}) {
         ready.push({
             sliceId, title, dependsOn, suggestedBaseBranch: base.branch, baseSha: base.baseSha,
             exitPredicate: slice.exitPredicate, ownedGlobs: slice.ownedGlobs ?? [],
+            requiredInputs: slice.requiredInputs ?? [], noPush: slice.noPush === true, newProject: slice.newProject === true,
         });
     }
     return {
