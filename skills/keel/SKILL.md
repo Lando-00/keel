@@ -36,6 +36,7 @@ Invoke the `grill-docs` skill (`auto` mode by default; `interactive` mode only w
 1. Call `keel_advise_skills` with the requested profile and available host tools. Use `quick` for small regressions, `standard` by default, or `full` for extended risk review. `learn` adds teaching to standard delivery. Users can also request teaching with any profile. Run only relevant, available skills.
 2. Select the PR strategy and count using [`references/pr-strategies.md`](references/pr-strategies.md).
 3. Lock the policy and slice graph with `set_strategy`. Declare all source and test paths, exclusive resources and a checkable exit command for each slice. Parallel file fences must not overlap, even on paths that do not exist yet. Reserve dependencies for code prerequisites.
+4. Separate required inputs from new outputs. Record explicit no-push requests. Give each slice one evidence owner, an outcome, invariants, scope, exit checks, a stop condition and a reporting policy. Suggest methods rather than prescribing them.
 
 **Done when:** `keel_workstream` holds a locked strategy and an acyclic, file-fenced slice graph (or explicit spike hypotheses for `spike-then-carve`).
 
@@ -43,4 +44,4 @@ Invoke the `grill-docs` skill (`auto` mode by default; `interactive` mode only w
 
 Follow [the execution guide](references/execute-and-ship.md). Reconcile before resuming. Make an atomic `claim` before launching each worker. Spawn only on `acquired: true`. If requested (`/keel-teach` or Learn opt-in), open or reuse one interactive Learn child from an App orchestrator, or teach inline on CLI, child, or standalone chats.
 
-**Done when:** Every delivery slice has an open PR verified at its current target, base SHA and head SHA, or a confirmed merge. Learn is optional. Exploration ends with recorded findings.
+**Done when:** Each no-push slice has current local completion. Every published slice has an open PR verified at its current target, base SHA and head SHA, or a confirmed merge. Learn is optional. Exploration ends with recorded findings.

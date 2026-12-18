@@ -442,7 +442,7 @@ export const NODES = [
         whenToSkip: "When `acquired: false`, or on `profile: 'explore'`.",
         artifacts: ["Attached `childSessionId` / `worktreePath` / `branch` on the active `attemptId`"],
         gotchas:
-            "Workers are strictly bound to their explicit `files` + `ownedGlobs` fence (including tests) with no matching-test exemption.",
+            "Give one evidence owner the outcome, invariants, fence, checks and stop condition. Methods are suggestions. Request extra paths before editing, including tests. Wait for one handoff unless blocked, a decision is needed or evidence changes.",
     },
     {
         id: "tdd-matt",
@@ -490,10 +490,10 @@ export const NODES = [
         whatItDoes:
             "Requires a clean worker tree, audits the committed `baseSha...headSha` diff (counting additions, deletions, and both sides of moves) against the explicit fence including tests (`fenceClean`), runs `exitPredicate`, strips slop (`deslop` + `no-comments`), runs 2-axis `code-review` (plus selective `thermos`), and records `baseSha` + `headSha` + `verifiedTargetBranch`.",
         whenToUse: "Every production worker before opening or merging a PR.",
-        whenToSkip: "Throwaway spike drafts.",
+        whenToSkip: "For explicit no-push work, use `complete_local` with passing checks, review and a receipt. Scoped drift invalidates local proof. It never unlocks Git dependencies.",
         artifacts: ["Independent `implementation` / `pr` / `verification` axes + SHA-bound `checks`"],
         gotchas:
-            "Capped at `maxFixRounds: 2`. Partial checks can never re-stamp a prior pass; `pr: 'open'` does not imply `verification: 'passed'`.",
+            "Start with a focused reproduction and smoke check. Keep required checks. Allow at most two retries per slice with new evidence or a different hypothesis. An open PR is not a verdict.",
     },
 
     {
