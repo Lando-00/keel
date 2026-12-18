@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -91,9 +91,12 @@ export function context(root, checkout) {
 
 export function identity(ctx, checkout, task) {
     const { git, cli } = ctx;
-    if (realpathSync(git(checkout, "rev-parse", "--show-toplevel")) !== checkout) throw new Error("Not a checkout root");
+    if (realpathSync.native(git(checkout, "rev-parse", "--show-toplevel")) !== checkout) throw new Error("Not a checkout root");
     const sha = git(checkout, "rev-parse", "HEAD");
-    if (git(checkout, "status", "--porcelain", "--untracked-files=all", "--", "scripts/keel-cli.mjs", "extensions", "skills", "plugin.json")) {
+    // Read the real checkout with the same line-ending rules used to materialize it.
+    const status = execFileSync("git", ["--no-optional-locks", "status", "--porcelain", "--untracked-files=all",
+        "--", "scripts/keel-cli.mjs", "extensions", "skills", "plugin.json"], { cwd: checkout, encoding: "utf8" });
+    if (status.trim()) {
         throw new Error("Dirty Keel checkout");
     }
     const harness = dirname(fileURLToPath(import.meta.url));
@@ -110,7 +113,7 @@ export function identity(ctx, checkout, task) {
 }
 
 export function createRoot() {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), "ledger-")));
+    const root = realpathSync.native(mkdtempSync(join(tmpdir(), "ledger-")));
     mkdirSync(join(root, "home"));
     return root;
 }
