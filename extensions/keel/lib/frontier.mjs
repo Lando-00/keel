@@ -131,6 +131,7 @@ export function computeFrontier(ws, observations = {}) {
     const ready = [];
     const inProgress = [];
     const completed = [];
+    const localCompleted = [];
     const waitingVerification = [];
     const blocked = [];
     for (const slice of slices) {
@@ -155,6 +156,14 @@ export function computeFrontier(ws, observations = {}) {
                 completed.push(item);
             } else {
                 blocked.push({ ...item, reason: "unknown", waitingOn: [] });
+            }
+            continue;
+        }
+        if (record.localCompletion && record.pr === "none" && record.implementation === "done") {
+            if (observed[sliceId]?.localStatus === "current" && record.localCompletion.status === "current") {
+                localCompleted.push({ ...item, state: "local_complete", digest: record.localCompletion.digest });
+            } else {
+                waitingVerification.push({ ...item, reason: "stale" });
             }
             continue;
         }
@@ -198,6 +207,6 @@ export function computeFrontier(ws, observations = {}) {
         forge: ws.forge ?? "github",
         learnSessionSpawned: Boolean(ws.learnSessionId),
         learnSessionId: ws.learnSessionId ?? null,
-        ready, inProgress, completed, blocked, waitingVerification,
+        ready, inProgress, completed, localCompleted, blocked, waitingVerification,
     };
 }
