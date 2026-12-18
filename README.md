@@ -102,7 +102,11 @@ Pass structured fields with `--json`. To apply reviewed session attachments or v
 
 `frontier` suggests candidates. Call `claim` with the slice, attempt ID and current revision. Launch only on `acquired: true`. Use `update_slice` with that attempt and the latest revision. Keel audits the committed diff, including both paths of a rename. Record implementation, PR status and verification separately. Changing the target, base SHA or head SHA requires fresh checks.
 
-Delivery requires a currently verified open PR or confirmed merge for every slice. After a parent merges, retarget stacked PRs to the configured `baseBranch` on both forges. See [the execution guide](skills/keel/references/execute-and-ship.md).
+Assign one evidence owner per slice. Give the worker an outcome, constraints and exit checks. Reuse current results and wait for one handoff unless a blocker, decision or invalidation needs attention. Allow at most two self-fix retries across restarts, each with new evidence or a different hypothesis.
+
+For explicit no-push work, use `complete_local` with the current attempt and revision, passing tests, a clean review, an outcome and a checkout-relative evidence file. Keel checks the pinned base, required inputs and fenced files, including untracked files. Changes to those inputs or the evidence file make local completion stale. Unrelated edits remain visible without reopening work. Local completion never unlocks Git dependencies.
+
+Published delivery requires a currently verified open PR or confirmed merge for every delivery slice. After a parent merges, retarget stacked PRs to the configured `baseBranch` on both forges. See [the execution guide](skills/keel/references/execute-and-ship.md).
 
 ### Built-In Interactive Canvases (Copilot App)
 

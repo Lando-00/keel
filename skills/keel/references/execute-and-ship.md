@@ -19,15 +19,27 @@ For `/keel-teach` or Learn opt-in, follow [Keel Teach](../../teach-me/SKILL.md) 
 
 **Done when:** Each launched worker has one claim and an isolated checkout. Unresolved launches retain their reservations.
 
-## 3. Verify the committed change
+## 3. Check the outcome once
 
-Stay inside the file fence, including tests. Stop and report any missing path. Use available skills for seam TDD or regression testing. Run the exit command, review the diff against standards and the spec, and run any required carve audit. Report unavailable checks as blockers. Stop after the planned retry limit, normally two rounds.
+Investigate freely. Before editing outside the fence, request `amend_ownership` with the exact paths and reason. Include tests. The limit is three extra files per slice across restarts. Escalate conflicts, larger changes and product scope decisions.
 
-Commit the changes and keep the checkout clean. Supply the tested target, base SHA, head SHA and complete check results to `update_slice`. Keel audits the committed diff against the fence, including deletions and both sides of moves. Record worker completion separately from PR status and verification.
+Start with the narrowest reproduction and a relevant smoke check. Expand coverage on failure, higher risk or broader claims. Run required exit and safety checks, review the diff against standards and the spec, and run any required carve audit. Report unavailable checks as blockers.
 
-**Done when:** The current comparison passes the fence audit and required checks, or the worker reports a concrete blocker.
+Reserve the desktop as an exclusive resource for one measurement owner. For speed claims, name the signal, warm up, pair before and after samples and report their spread. Cutting redundant window moves from 54 to zero does not prove higher FPS.
+
+Record the hypothesis and evidence digest before each self-fix. Retry only with new evidence or a materially different hypothesis. Stop on a repeat or at the planned limit, never more than two retries per slice across attempts. Escalate with the failing check.
+
+For explicit no-push work, stop before publication. Do not copy, commit or push local changes without authorization. Use `complete_local` with the current attempt and revision, no-push confirmation, passing checks, review summary, outcome and a nonempty evidence file in the checkout. Record the tested source digest. If the pinned base, required inputs, fence or receipt changes, replace stale proof with fresh checks. Show unrelated edits without dispatching another worker.
+
+For PR delivery, commit the changes and keep the checkout clean. Supply the tested target, base SHA, head SHA and complete check results to `update_slice`. Keel audits the committed diff against the fence, including deletions and both sides of moves. Record worker completion separately from PR status and verification.
+
+Send one handoff with the attempt, tested head or digest, outcome, evidence path, limits and unresolved decisions. Until then, wake the coordinator only for blockers, decisions or invalidation. Do not poll a busy worker or relay host reminders as Keel updates. Reuse current proof unless missing, stale, contradictory or subject to an independent check.
+
+**Done when:** The worker reports current local proof, a checked committed change or a concrete blocker.
 
 ## 4. Publish and confirm delivery
+
+Skip this step for no-push work. Local completion never grants a PR verdict or unlocks Git dependencies. If the user later requests publication, verify the committed change first.
 
 On GitHub, use the App or `gh` to open the PR. On Azure DevOps, use `az repos pr create --source-branch <branch> --target-branch <target> --work-items <id>`. For a stack, target the verified parent branch first. On either forge, after the parent merges, retarget the child onto the workstream's configured `baseBranch`. After a squash merge, restack only the child's changes.
 
