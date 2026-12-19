@@ -1,0 +1,182 @@
+import { isValidGitOid, isValidSlug } from "./command.mjs";
+import { computeFrontier } from "./frontier.mjs";
+import { normalizeRecord } from "./state-machine.mjs";
+
+const text = value => typeof value === "string" && value.trim().length > 0;
+const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
+
+function validPark({ reason, owner, condition }) {
+    return text(reason) && text(owner) && text(condition?.value) &&
+        ["human", "dependency", "external"].includes(condition.type);
+}
+
+function validRecord(id, record) {
+    const { attempt, revision, implementation, pr, parked } = record;
+    if (record.malformed || (record.sliceId != null && record.sliceId !== id)) return false;
+    return Number.isSafeInteger(revision) && revision >= 0 &&
+        ["planned", "in_progress", "blocked", "done"].includes(implementation) &&
+        ["none", "open", "merged"].includes(pr) &&
+        (attempt === null || (text(attempt.id) && isValidGitOid(attempt.baseSha) &&
+            (attempt.releasedAt == null || text(attempt.releasedAt)) &&
+            (attempt.delivery == null || (text(attempt.delivery.key) &&
+                ["pending", "confirmed", "failed", "uncertain"].includes(attempt.delivery.status))))) &&
+        (parked == null || (object(parked) && validPark(parked)));
+}
+
+function indexFrontier(frontier, ids) {
+    const index = new Map();
+    for (const key of ["ready", "completed", "localCompleted", "blocked", "waitingVerification", "inProgress"]) {
+        if (!Array.isArray(frontier[key])) return null;
+        for (const item of frontier[key]) {
+            if (!ids.has(item?.sliceId) || index.has(item.sliceId)) return null;
+            index.set(item.sliceId, { key, reason: item.reason, digest: item.digest });
+        }
+    }
+    return index.size === ids.size ? index : null;
+}
+
+function proven(slice, rec, { key, digest }) {
+    if (rec.implementation !== "done" || rec.attempt?.delivery?.status === "failed") return false;
+    if (slice.noPush) {
+        const proof = rec.localCompletion;
+        // observeLocal checks the scoped files and receipt. Bind that result to this attempt.
+        return key === "localCompleted" && proof?.noPush === true && text(digest) && proof.digest === digest &&
+            text(proof.evidenceDigest) && text(proof.evidencePath) && proof.checks?.testsPassed === true &&
+            proof.checks.codeReviewClean === true && !proof.checks.staleAfterRebase &&
+            rec.attempt && proof.attemptId === rec.attempt.id && proof.baseSha === rec.attempt.baseSha &&
+            (!slice.carveRequired || proof.checks.carveAuditClean === true);
+    }
+    return key === "completed" && (rec.pr === "merged" || (rec.pr === "open" && rec.verification === "passed"));
+}
+
+export function auditCompletion(snapshot) {
+    const { workstream: ws, observations, findings, frontier, policy } = snapshot ?? {};
+    const held = [], parked = [], evidenceGaps = [], nextActions = [];
+    const result = status => ({
+        workstream: ws?.slug, status, humanOnly: status === "needs_input",
+        held, parked, evidenceGaps, nextActions,
+    });
+    const gap = (sliceId, reason) => evidenceGaps.push({ sliceId, reason });
+    function inconsistent(reason, sliceId = null) {
+        gap(sliceId, reason);
+        return result("inconsistent");
+    }
+
+    const slices = ws?.strategy?.slices;
+    const explore = ws?.strategy?.profile === "explore";
+    if (!isValidSlug(ws?.slug) || !text(ws.strategy?.selected) || !Array.isArray(slices) ||
+        (!explore && !slices.length) || !object(ws.sliceRecords)) return inconsistent("missing_plan");
+    if (slices.some(s => !isValidSlug(s?.sliceId) || (s.noPush != null && typeof s.noPush !== "boolean"))) {
+        return inconsistent("invalid_slice");
+    }
+    const ids = new Set(slices.map(slice => slice?.sliceId));
+    const supplied = frontier?.workstream === ws.slug && indexFrontier(frontier, ids);
+    if (!object(observations?.slices) || !Array.isArray(findings) || !supplied ||
+        !["pr", "local"].includes(policy?.publication) || policy.autoMerge !== false ||
+        typeof policy.scheduled !== "boolean" || (policy.maxConcurrentWorkers !== null &&
+            (!Number.isSafeInteger(policy.maxConcurrentWorkers) || policy.maxConcurrentWorkers < 1))) {
+        return inconsistent("invalid_snapshot");
+    }
+    const questions = ws.openQuestions ?? [];
+    if (!Array.isArray(questions) || questions.some(q => !["product", "empirical"].includes(q?.kind) ||
+        !["open", "resolved"].includes(q.status))) return inconsistent("invalid_questions");
+    if (ws.decisions != null && (!Array.isArray(ws.decisions) ||
+        ws.decisions.some(d => !text(d?.id) || !text(d.decision) || !text(d.rationale)))) {
+        return inconsistent("invalid_decisions");
+    }
+    const product = questions.filter(q => q.kind === "product" && q.status === "open");
+    for (const q of product) gap(null, `product_decision:${q.id}`);
+    const records = new Map();
+    for (const id of Object.keys(ws.sliceRecords).sort()) {
+        const raw = ws.sliceRecords[id];
+        if (!object(raw)) return inconsistent("invalid_record", id);
+        const rec = normalizeRecord(raw);
+        if (!validRecord(id, rec)) return inconsistent("invalid_record", id);
+        records.set(id, rec);
+        const { attempt, childSessionId } = rec;
+        const active = attempt ? !attempt.releasedAt : rec.implementation === "in_progress" ||
+            (childSessionId && rec.implementation !== "done");
+        const delivery = attempt?.delivery;
+        const pending = delivery && ["pending", "uncertain"].includes(delivery.status);
+        if (active || pending) {
+            held.push({ sliceId: id, attemptId: attempt?.id, deliveryKey: delivery?.key,
+                deliveryStatus: delivery?.status, childSessionId, baseSha: attempt?.baseSha });
+        }
+        if (pending) gap(id, `delivery_${delivery.status}`);
+        if (rec.parked) parked.push({ ...rec.parked, sliceId: id });
+        if (!ids.has(id) && (active || pending || rec.parked)) return inconsistent("orphan_record", id);
+    }
+
+    // An earlier frontier cannot vouch for a verdict after its observed refs change.
+    let fresh;
+    try {
+        fresh = indexFrontier(computeFrontier(ws, observations, policy), ids);
+    } catch (error) {
+        if (!(error instanceof Error)) throw error;
+        return inconsistent("invalid_frontier");
+    }
+    if (!fresh) return inconsistent("invalid_frontier");
+    const blocked = new Set([...held, ...parked].map(item => item.sliceId));
+    for (const finding of findings) {
+        if (!text(finding?.code) || (finding.sliceId != null && !ids.has(finding.sliceId))) {
+            return inconsistent("invalid_finding");
+        }
+        if (finding.code === "unrelated_changes") continue;
+        gap(finding.sliceId ?? null, finding.code);
+        if (finding.code !== "orphan_worktree") blocked.add(finding.sliceId ?? null);
+    }
+    if (!isValidGitOid(observations.baseSha)) gap(null, "base_unknown");
+    if (explore) {
+        if (!Array.isArray(ws.empiricalFacts) || !ws.empiricalFacts.some(f => text(f?.claim) && text(f.evidence))) {
+            gap(null, "missing_findings");
+        }
+        if (questions.some(q => q.kind === "empirical" && q.status === "open")) gap(null, "open_investigation");
+    }
+
+    const verified = new Set();
+    const candidates = [];
+    for (const slice of slices) {
+        const id = slice.sliceId;
+        if (blocked.has(id)) continue;
+        const rec = records.get(id) ?? normalizeRecord({});
+        const { key, reason, digest } = fresh.get(id);
+        if (key !== supplied.get(id).key || digest !== supplied.get(id).digest) gap(id, "frontier_changed");
+        else if (observations.slices[id]?.evidenceProblem) gap(id, "evidence_unreadable");
+        else if (observations.slices[id]?.problems?.length && rec.pr !== "merged") gap(id, "checkout_unknown");
+        else if (proven(slice, rec, fresh.get(id))) verified.add(id);
+        else if (!explore && rec.state === "planned" && key === "ready") candidates.push(slice);
+        else gap(id, reason ?? "unfinished");
+    }
+    const dependencies = new Map(slices.map(s => [s.sliceId, s.dependsOn ?? []]));
+    const ready = new Map();
+    function gitReady(id) {
+        if (!ready.has(id)) {
+            ready.set(id, verified.has(id) && !records.get(id).localCompletion && dependencies.get(id).every(gitReady));
+        }
+        return ready.get(id);
+    }
+    for (const { sliceId, dependsOn = [] } of slices) {
+        if (verified.has(sliceId) && !dependsOn.every(gitReady)) gap(sliceId, "dependency");
+    }
+    let slots = policy.maxConcurrentWorkers == null ? Infinity : policy.maxConcurrentWorkers - held.length;
+    for (const { sliceId: id, dependsOn = [] } of candidates) {
+        if (!dependsOn.every(gitReady)) gap(id, "dependency");
+        else if (slots <= 0) gap(id, "capacity");
+        else if (!product.length && !blocked.has(null) && isValidGitOid(observations.baseSha)) {
+            nextActions.push({ type: "claim", sliceId: id });
+            slots--;
+        }
+    }
+    if (nextActions.length) return result("runnable");
+    if (held.length) {
+        const running = held.some(h => h.childSessionId && h.deliveryStatus === "confirmed" &&
+            !records.get(h.sliceId).parked && !evidenceGaps.some(g => g.sliceId === h.sliceId));
+        return result(running ? "working" : "waiting");
+    }
+    if (parked.length || evidenceGaps.length) {
+        const humanOnly = parked.every(p => p.condition.type === "human") &&
+            evidenceGaps.length === product.length;
+        return result(humanOnly ? "needs_input" : "waiting");
+    }
+    return result(verified.size === slices.length ? "complete" : "waiting");
+}
