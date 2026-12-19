@@ -1,3 +1,4 @@
+import { posix } from "node:path";
 import { isValidGitOid, runCommand } from "./command.mjs";
 
 const wildcard = Symbol("wildcard");
@@ -93,6 +94,55 @@ export function pathsOutsideFence(slice, paths) {
         const literal = compilePath(path, "git");
         return !fence.some(({ parts }) => overlaps(parts, literal));
     });
+}
+
+export function exactPaths(paths) {
+    if (!Array.isArray(paths)) throw new Error("Expected an array of exact file paths.");
+    const unique = new Map();
+    for (const path of paths) {
+        const key = compilePath(path, "file").map(part => part.join("")).join("/");
+        const normalized = path.replaceAll("\\", "/").split("/").filter(part => part !== ".").join("/");
+        if (/[*?{}\[\]:\x00-\x1f]|[. ](?:\/|$)|(?:^|\/)\.git(?:\/|$)/i.test(normalized) ||
+            /(?:^|\/)(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|\/|$)/i.test(normalized)) {
+            throw new Error(`Expected an exact repository file path, not '${path}'.`);
+        }
+        unique.set(key, normalized);
+    }
+    return [...unique.values()];
+}
+
+export function validateDispatchPolicy(slice) {
+    for (const key of ["noPush", "newProject"]) {
+        if (slice[key] !== undefined && typeof slice[key] !== "boolean") throw new Error(`Invalid ${key}.`);
+    }
+    if (slice.requiredInputs !== undefined) slice.requiredInputs = exactPaths(slice.requiredInputs);
+    if (slice.amendmentGlobs !== undefined) {
+        if (!Array.isArray(slice.amendmentGlobs)) throw new Error("Invalid amendmentGlobs.");
+        for (const pattern of slice.amendmentGlobs) compilePath(pattern, "glob");
+    }
+}
+
+export function ownershipDelta(slices, slice, record, files) {
+    const requested = exactPaths(files);
+    if (!requested.length) throw new Error("Ownership requires at least one file.");
+    const added = pathsOutsideFence(slice, requested);
+    if (!added.length) return [];
+    const prior = (record.ownershipAmendments ?? []).flatMap(entry => entry.files);
+    if (prior.length + added.length > 3) throw new Error("Three-file allowance exceeded. Escalate to coordinator.");
+    const scope = slice.amendmentGlobs ?? [
+        ...slice.files.filter(path => !prior.includes(path)).map(path =>
+            posix.join(posix.dirname(path.replaceAll("\\", "/")), "*")),
+        "test/**", "tests/**",
+    ];
+    if (!scope.length || pathsOutsideFence({ ownedGlobs: scope }, added).length) {
+        throw new Error("Outside agreed amendment scope. Escalate to coordinator.");
+    }
+    for (const other of slices) {
+        if (other !== slice && pathsOutsideFence(other, added).length !== added.length) {
+            throw new Error(`Ownership conflict with '${other.sliceId}'. Escalate to coordinator.`);
+        }
+    }
+    return added;
 }
 
 async function gitOutput(cwd, ...args) {

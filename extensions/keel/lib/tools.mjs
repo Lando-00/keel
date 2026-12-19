@@ -4,6 +4,7 @@ import { auditCarve, buildCarveInventory, getCarveStatus, saveCarvePlan } from "
 import { runDoctor } from "./doctor.mjs";
 import { discoverCompanions } from "./discovery.mjs";
 import { detectForge } from "./forge.mjs";
+import { loadedAdapter } from "./provenance.mjs";
 import {
     formatAdvisorReport,
     formatCarveStatus,
@@ -14,6 +15,7 @@ import {
     formatWorktreeList,
 } from "./format.mjs";
 import {
+    amendOwnership,
     buildHandoffPacket,
     claimSlice,
     computeWorkstreamFrontier,
@@ -36,7 +38,7 @@ import {
 } from "./store.mjs";
 import { auditWorktrees, ensureWorktree, listWorktrees, removeWorktree } from "./worktree.mjs";
 
-export async function dispatchWorkstreamTool(args = {}, cwd = process.cwd()) {
+export async function dispatchWorkstreamTool(args = {}, cwd = process.cwd(), adapter) {
     const action = args.action || "status";
     switch (action) {
         case "open": {
@@ -52,7 +54,8 @@ export async function dispatchWorkstreamTool(args = {}, cwd = process.cwd()) {
         case "status": {
             const ws = await getWorkstream({ cwd, slug: args.slug });
             if (!ws?.strategy?.slices?.length) return formatWorkstreamSummary(ws);
-            const context = { cwd, slug: ws.slug, externalObservations: args.externalObservations };
+            const context = { cwd, slug: ws.slug, externalObservations: args.externalObservations,
+                adapter, loadedSkillVersion: args.loadedSkillVersion };
             const [frontier, report] = await Promise.all([
                 computeWorkstreamFrontier(context),
                 reconcileWorkstream(context),
@@ -115,17 +118,16 @@ export async function dispatchWorkstreamTool(args = {}, cwd = process.cwd()) {
             const frontier = await computeWorkstreamFrontier({ ...args, cwd });
             return JSON.stringify(frontier, null, 2);
         }
+        case "preflight":
         case "claim": {
-            const ws = await getWorkstream({ cwd, slug: args.slug });
-            if (ws?.strategy?.profile === "explore") {
-                throw new Error("The explore profile records findings without claiming production slices.");
-            }
-            return JSON.stringify(await claimSlice({ ...args, cwd, slug: ws?.slug ?? args.slug }), null, 2);
+            return JSON.stringify(await claimSlice({ ...args, cwd, adapter, preflightOnly: action === "preflight" }), null, 2);
         }
+        case "amend_ownership":
+            return JSON.stringify(await amendOwnership({ ...args, cwd }), null, 2);
         case "release":
             return JSON.stringify(await releaseSlice({ ...args, cwd }), null, 2);
         case "reconcile": {
-            const report = await reconcileWorkstream({ ...args, cwd });
+            const report = await reconcileWorkstream({ ...args, cwd, adapter });
             return args.format === "text" ? formatReconcileReport(report) : JSON.stringify(report, null, 2);
         }
         case "reserve_learn_session":
@@ -451,7 +453,7 @@ export async function dispatchCarveTool(args = {}, cwd = process.cwd()) {
  */
 export function createKeelTools(getCwd = () => process.cwd()) {
     const dispatchByName = {
-        keel_workstream: (args) => dispatchWorkstreamTool(args, getCwd()),
+        keel_workstream: (args) => dispatchWorkstreamTool(args, getCwd(), loadedAdapter("extension", dispatchWorkstreamTool)),
         keel_advise_skills: (args) => dispatchAdviseTool(args, getCwd()),
         keel_worktree: (args) => dispatchWorktreeTool(args, getCwd()),
         keel_carve: (args) => dispatchCarveTool(args, getCwd()),

@@ -1,7 +1,8 @@
 import { existsSync } from "node:fs";
 
-import { assertValidGitRef, canonicalComparePath, isValidGitOid, runCommand } from "./command.mjs";
+import { assertValidGitRef, canonicalComparePath, isValidGitOid, isValidGitRef, runCommand } from "./command.mjs";
 import { resolveRepoTopology } from "./topology.mjs";
+import { provenanceDrift } from "./provenance.mjs";
 
 function git(cwd, ...args) {
     return runCommand("git", ["--no-optional-locks", "--no-lazy-fetch", ...args], { cwd });
@@ -68,6 +69,14 @@ export async function observeGit({ cwd = process.cwd(), ws }) {
         const problems = onBase ? [...baseProblems] : [];
         const targetSha = onBase ? baseSha : await branchTip(cwd, targetBranch, problems, "target");
         if (!targetSha && !merged(rec) && !problems.length) problems.push("missing_target_branch");
+        if (rec.attempt?.preflight?.launchMode === "remote") {
+            slices[sliceId] = {
+                branch: rec.branch ?? null, targetBranch, baseSha: targetSha, headSha: null,
+                publishedSha: null, worktreePath: null, dirty: null, problems,
+                landingConfirmed: await landing(cwd, rec.landedSha, baseSha, problems),
+            };
+            continue;
+        }
 
         const recordedTree = byCheckout.get(canonicalComparePath(rec.worktreePath));
         const tree = recordedTree ?? trees.find((wt) => rec.branch && wt.branch === rec.branch);
@@ -137,7 +146,35 @@ function classifyWorker(sliceId, rec, obs, candidates, pr, recordedPr, add) {
     if (!["running", "idle"].includes(status) || typeof sessionId !== "string" || !sessionId.trim()) {
         return confirm({ sessionId, status });
     }
-    if (!childSessionId) add("attach_session", null, sessionId, `Attach this session to attempt '${attemptId}'.`);
+    const pin = rec.attempt.preflight;
+    const rename = rec.branch && (obs.branch && rec.branch !== obs.branch || worker.branch && rec.branch !== worker.branch);
+    const same = (a, b) => canonicalComparePath(a) === canonicalComparePath(b);
+    if (pin?.launchMode === "remote") {
+        if (worker.attemptId !== attemptId || worker.sliceId !== sliceId || worker.worktreePath ||
+            worker.baseSha !== pin.pinnedSha || !same(worker.repoRoot, pin.repoRoot) ||
+            (worker.branch !== undefined && !isValidGitRef(worker.branch)) || rename ||
+            (worker.headSha && !rec.attempt.workerReady && worker.headSha !== pin.pinnedSha)) {
+            return confirm("identity_mismatch");
+        }
+        if (!rec.attempt.workerReady) add("worker_proof_required", null, sessionId,
+            "Confirm HEAD and required inputs on the remote worker before editing. Do not relaunch.");
+    } else if (rename || pin?.requireCheckout || worker.repoRoot || worker.worktreePath || worker.baseSha) {
+        if (!pin || worker.attemptId !== attemptId || worker.sliceId !== sliceId ||
+            worker.baseSha !== rec.attempt.baseSha || !same(worker.repoRoot, pin.repoRoot) ||
+            !worker.branch || !worker.worktreePath ||
+            (rec.worktreePath && !same(worker.worktreePath, rec.worktreePath)) ||
+            (pin.worktreePath && !same(worker.worktreePath, pin.worktreePath)) ||
+            (obs.worktreePath && !same(worker.worktreePath, obs.worktreePath)) ||
+            (obs.branch && obs.branch !== worker.branch) ||
+            (worker.headSha && obs.headSha && worker.headSha !== obs.headSha) ||
+            obs.problems?.some(problem => !["branch_mismatch", "missing_branch"].includes(problem))) {
+            return confirm("identity_mismatch");
+        }
+    }
+    if (rename) add("reattach_branch", rec.branch, worker.branch, "Confirm Git ancestry and attach this worker and branch together.");
+    else if (!childSessionId || (pin?.launchMode === "remote" && !rec.branch && worker.branch)) {
+        add("attach_session", null, sessionId, `Attach this session to attempt '${attemptId}'.`);
+    }
     if (status === "idle" && !["merged", "open"].includes(pr ?? recordedPr)) {
         add("idle_without_pr", childSessionId, { sessionId, pr },
             "Inspect the idle session and confirm PR status. Preserve its work.");
@@ -192,7 +229,7 @@ function classifyCheckout(rec, obs, add) {
     if (obs.dirty) add("dirty_worktree", null, obs.worktreePath, "Inspect and preserve uncommitted changes.");
 }
 
-export function reconcile(ws, observations, externalObservations = {}) {
+export function reconcile(ws, observations, externalObservations = {}, runtime) {
     const findings = [];
     for (const { sliceId } of ws.strategy?.slices ?? []) {
         const rec = ws.sliceRecords?.[sliceId] ?? {};
@@ -208,6 +245,9 @@ export function reconcile(ws, observations, externalObservations = {}) {
             continue;
         }
         const attemptId = rec.attempt?.id;
+        const drift = provenanceDrift(rec.attempt?.provenance, runtime);
+        if (drift.length) add("version_mismatch", rec.attempt.provenance, runtime,
+            `Review changed runtime or settings before continuing: ${drift.join(", ")}.`);
         const { prs, sessions } = externalObservations;
         const evidence = (attemptId ? prs?.[attemptId] : null) ?? prs?.[sliceId];
         const forge = matches(evidence, sliceId, attemptId) ? evidence : {};

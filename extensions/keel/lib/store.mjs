@@ -14,12 +14,14 @@ import { homedir, hostname } from "node:os";
 import { dirname, join } from "node:path";
 
 import { adviseSkills, eligibleRecommendations } from "./advisor.mjs";
-import { assertValidGitRef, assertValidSlug, isValidGitOid, runCommand } from "./command.mjs";
-import { auditFence, validateParallelFileFencing } from "./fencing.mjs";
+import { assertValidGitRef, assertValidSlug, canonicalComparePath, isValidGitOid, runCommand } from "./command.mjs";
+import { auditFence, ownershipDelta, validateDispatchPolicy, validateParallelFileFencing } from "./fencing.mjs";
+import { assertScopedFiles, checkWorker, inspectLaunch, reservedCheckout } from "./preflight.mjs";
+import { provenance } from "./provenance.mjs";
 import { detectForge, initTrackerAndDomainDocs, resolveExternalWorkItem } from "./forge.mjs";
 import { computeFrontier, resolveSliceBase, validateSliceGraph } from "./frontier.mjs";
 import { observeGit, reconcile } from "./reconcile.mjs";
-import { normalizeRecord, transition } from "./state-machine.mjs";
+import { normalizeRecord, recordDelivery, transition } from "./state-machine.mjs";
 import { resolveRepoTopology } from "./topology.mjs";
 
 export const PR_STRATEGIES = [
@@ -221,6 +223,15 @@ function readRawSliceRecord(dir, sliceId) {
     }
 }
 
+// Amendments live with their revision so a crash cannot split the grant from its audit trail.
+function effectiveSlices(slices, records) {
+    return slices.map(slice => {
+        const grants = records[slice.sliceId]?.ownershipAmendments;
+        if (!grants?.length) return slice;
+        return { ...slice, files: [...new Set([...(slice.files ?? []), ...grants.flatMap(entry => entry.files)])] };
+    });
+}
+
 function loadMergedWorkstream(storeRoot, slug) {
     const dir = workstreamDir(storeRoot, slug);
     const core = readJsonOrNull(join(dir, "workstream.json"));
@@ -248,6 +259,7 @@ function loadMergedWorkstream(storeRoot, slug) {
               profile: "standard",
               learn: false,
               ...core.strategy,
+              slices: effectiveSlices(core.strategy.slices ?? [], sliceRecords),
           }
         : null;
 
@@ -663,6 +675,12 @@ function sameMembers(left = [], right = []) {
     return sortedLeft.every((value, idx) => value === sortedRight[idx]);
 }
 
+function sameFence(a, b) {
+    return a.noPush === b.noPush && a.newProject === b.newProject &&
+        ["files", "ownedGlobs", "exclusiveResources", "requiredInputs", "amendmentGlobs"].every(key =>
+            (a[key] === undefined) === (b[key] === undefined) && sameMembers(a[key], b[key]));
+}
+
 function matchExternalPr(prs, sliceId, attemptId) {
     if (!prs || typeof prs !== "object") return null;
     const candidate = (attemptId ? prs[attemptId] : null) ?? prs[sliceId];
@@ -857,8 +875,10 @@ export async function setPrStrategy({
                 );
             }
 
-            const prevSlices = Array.isArray(prevStrategy.slices) ? prevStrategy.slices : [];
+            const prevSlices = mergedSnapshot.strategy?.slices ?? [];
             if (slices !== undefined) {
+                slices = effectiveSlices(slices, mergedSnapshot.sliceRecords);
+                for (const slice of slices) validateDispatchPolicy(slice);
                 validateSliceGraph(slices);
                 validateParallelFileFencing(slices);
             }
@@ -931,9 +951,7 @@ export async function setPrStrategy({
                         `Cannot replace plan: changing dependencies on active slice '${recordSliceId}' would strand its attempt.`,
                     );
                 }
-                if (previous && ["files", "ownedGlobs", "exclusiveResources"].some(
-                    key => !sameMembers(previous[key], replacement[key]),
-                )) {
+                if (previous && !sameFence(previous, replacement)) {
                     throw new Error(`Cannot change the fence or reservations of active slice '${recordSliceId}'.`);
                 }
             }
@@ -1062,14 +1080,20 @@ export async function claimSlice({
     targetBranch,
     baseSha,
     adoptLegacy = false,
+    launchMode,
+    repoRoot,
+    worktreePath,
+    adapter,
+    loadedSkillVersion,
+    preflightOnly = false,
     externalObservations,
     lockTimeoutMs,
 } = {}) {
     const validSlice = assertValidSlug(sliceId, "sliceId");
-    if (typeof attemptId !== "string" || !attemptId.trim()) {
+    if (!preflightOnly && (typeof attemptId !== "string" || !attemptId.trim())) {
         throw new Error("Claim requires a nonempty 'attemptId'.");
     }
-    const cleanAttemptId = attemptId.trim();
+    const cleanAttemptId = preflightOnly ? null : attemptId.trim();
     if (targetBranch !== undefined) assertValidGitRef(targetBranch, "targetBranch");
     if (baseSha !== undefined && !isValidGitOid(baseSha)) {
         throw new Error(`Invalid baseSha '${baseSha}'.`);
@@ -1090,10 +1114,14 @@ export async function claimSlice({
             if (!ws) throw new Error(`Workstream '${targetSlug}' does not exist.`);
 
             const { slice: plannedSlice, record: prev } = sliceRecord(ws, validSlice);
+            if (ws.strategy.profile === "explore") throw new Error("The explore profile cannot launch production work.");
+            if (preflightOnly) expectedRevision = prev.revision;
             if (prev.pr === "merged") {
                 throw new Error("A merged slice is terminal.");
             }
-            if (prev.attempt?.id === cleanAttemptId) {
+            const used = record => record.attempt?.id === cleanAttemptId ||
+                record.previousAttempts?.some(attempt => attempt.id === cleanAttemptId);
+            if (!preflightOnly && used(prev)) {
                 return { ...prev, acquired: false };
             }
             if (
@@ -1118,7 +1146,7 @@ export async function claimSlice({
                 throw new Error("Can only claim planned work.");
             }
 
-            if (Object.values(ws.sliceRecords).some(r => r.sliceId !== validSlice && r.attempt?.id === cleanAttemptId)) {
+            if (!preflightOnly && Object.values(ws.sliceRecords).some(used)) {
                 throw new Error("Attempt ID already belongs to another slice.");
             }
             validateParallelFileFencing(ws.strategy.slices);
@@ -1134,6 +1162,13 @@ export async function claimSlice({
                 const reason = frontier.blocked.find(item => item.sliceId === validSlice)?.reason;
                 throw new Error(`Slice '${validSlice}' is not ready to claim (reason: ${reason ?? "unknown"}).`);
             }
+            const preflight = await inspectLaunch(topology, plannedSlice, ready, {
+                launchMode, repoRoot, worktreePath, ...(preflightOnly ? { baseSha, targetBranch } : {}),
+            });
+            if (reservedCheckout(Object.values(ws.sliceRecords), validSlice, preflight.worktreePath)) {
+                preflight.problems.push("worker checkout already reserved");
+            }
+            if (preflightOnly || preflight.problems.length) return { acquired: false, preflight };
             const now = new Date().toISOString();
             const { record } = transition(
                 adoptLegacy ? ws.sliceRecords[validSlice] : prev,
@@ -1143,16 +1178,56 @@ export async function claimSlice({
             const committed = normalizeRecord({
                 ...prev,
                 ...record,
+                ...(prev.attempt ? { previousAttempts: [...(prev.previousAttempts ?? []), prev.attempt] } : {}),
+                attempt: {
+                    ...record.attempt,
+                    preflight,
+                    ...(preflight.requireCheckout ? { workerReady: false } : {}),
+                    provenance: provenance(ws.strategy, adapter, loadedSkillVersion),
+                    delivery: { key: randomBytes(16).toString("hex"), status: "pending" },
+                },
                 checks: prev.checks,
                 pr: prev.pr,
                 implementation: prev.implementation === "blocked" ? "blocked" : "in_progress",
                 updatedAt: now,
             });
             commitSlice(root, targetSlug, committed);
-            return { ...committed, acquired: true };
+            return { ...committed, acquired: true, preflight };
         },
         { timeoutMs: lockTimeoutMs },
     );
+}
+
+export async function amendOwnership({
+    cwd = process.cwd(), slug, sliceId, attemptId, expectedRevision, files, reason, lockTimeoutMs,
+}) {
+    assertValidSlug(sliceId, "sliceId");
+    if (typeof reason !== "string" || !reason.trim()) throw new Error("An amendment reason is required.");
+    const { root, topology } = await resolveStoreRoot(cwd, { create: false });
+    const target = resolveTargetSlug(root, slug);
+    const dir = workstreamDir(root, target);
+    return withFileLock(join(dir, "workstream.lock"), async () => {
+        const ws = loadMergedWorkstream(root, target);
+        if (!ws) throw new Error(`Workstream '${target}' does not exist.`);
+        const { slice, record } = sliceRecord(ws, sliceId);
+        const next = transition(record, { type: "update", attemptId, expectedRevision });
+        if (Object.values(ws.sliceRecords).some(other => other.malformed ||
+            (other.attempt && !other.attempt.releasedAt && !ws.strategy.slices.some(s => s.sliceId === other.sliceId)))) {
+            throw new Error("Unresolved live ownership. Escalate to coordinator.");
+        }
+        const added = ownershipDelta(ws.strategy.slices, slice, record, files);
+        if (!added.length) return record;
+        assertScopedFiles(record.worktreePath ?? topology.currentCheckoutRoot, added);
+        const now = new Date().toISOString();
+        next.ownershipAmendments = [...(record.ownershipAmendments ?? []),
+            { files: added, reason: reason.trim(), attemptId, revision: next.revision, at: now }];
+        if (next.checks.verifiedHeadSha || next.verification === "passed") {
+            next.verification = "stale";
+            next.checks.fenceClean = null;
+        }
+        if (next.localCompletion) next.localCompletion = { ...next.localCompletion, status: "stale" };
+        return commitSlice(root, target, normalizeRecord({ ...next, updatedAt: now }));
+    }, { timeoutMs: lockTimeoutMs });
 }
 
 export async function releaseSlice({
@@ -1241,6 +1316,9 @@ export async function updateSliceStatus({
     branch,
     worktreePath,
     childSessionId,
+    deliveryKey,
+    deliveryStatus,
+    workerProof,
     targetBranch,
     baseSha,
     headSha,
@@ -1492,6 +1570,54 @@ export async function updateSliceStatus({
             if (wantsMerge) {
                 applyStep("merge", { ...(stepCount ? {} : commonFields), landedSha }, await buildMergeEvidence());
             }
+            if (deliveryKey !== undefined || deliveryStatus !== undefined) {
+                if (!attemptId || prev.attempt?.releasedAt) throw new Error("Receipt requires an active attempt.");
+                current.attempt = recordDelivery(current.attempt, deliveryKey, deliveryStatus);
+            }
+            const pin = prev.attempt?.preflight;
+            const remote = pin?.launchMode === "remote";
+            if (workerProof !== undefined && (!remote || prev.attempt.releasedAt)) {
+                throw new Error("Worker proof requires an active remote attempt.");
+            }
+            if (remote && !prev.attempt.releasedAt) {
+                if (worktreePath !== undefined || (branch !== undefined && prev.branch && prev.branch !== branch) ||
+                    (baseSha !== undefined && baseSha !== pin.pinnedSha) ||
+                    (targetBranch !== undefined && targetBranch !== pin.branch) ||
+                    (childSessionId !== undefined && (typeof childSessionId !== "string" || !childSessionId.trim())) ||
+                    (branch !== undefined && (!current.childSessionId || !branch))) {
+                    throw new Error("Remote workers require a consistent session and branch, not a local checkout.");
+                }
+                assertUniqueWorker(ws, prev, null, current.childSessionId);
+                if (workerProof !== undefined) {
+                    if (!current.childSessionId || !current.branch || current.branch === pin.branch ||
+                        workerProof?.sessionId !== current.childSessionId ||
+                        workerProof.branch !== current.branch || workerProof.headSha !== pin.pinnedSha ||
+                        !Array.isArray(workerProof.inputs) || !sameMembers(workerProof.inputs, pin.required) ||
+                        (headSha !== undefined && headSha !== pin.pinnedSha)) {
+                        throw new Error("Worker proof must match the remote session, branch, pinned HEAD and required inputs.");
+                    }
+                    current.attempt = { ...current.attempt, workerReady: true, workerProof: {
+                        sessionId: current.childSessionId, branch: current.branch, headSha: pin.pinnedSha,
+                        inputs: pin.required, source: "worker report", at: now,
+                    } };
+                }
+                if (!current.attempt.workerReady && (wantsFinish || wantsVerify || effectivePrStatus || headSha !== undefined)) {
+                    throw new Error("Remote worker proof required before reporting implementation.");
+                }
+            } else if (pin?.requireCheckout && !prev.attempt.releasedAt &&
+                (worktreePath !== undefined || branch !== undefined || childSessionId !== undefined)) {
+                const worker = await checkWorker(prev.attempt, current.worktreePath ?? pin.worktreePath, current.branch,
+                    prev.worktreePath ? prev.headSha ?? prev.attempt.baseSha : null, prev.branch);
+                if (prev.worktreePath && canonicalComparePath(prev.worktreePath) !== canonicalComparePath(worker.worktreePath)) {
+                    throw new Error("Cannot replace the worker checkout.");
+                }
+                assertUniqueWorker(ws, prev, worker.worktreePath, current.childSessionId);
+                if (headSha !== undefined && headSha !== worker.headSha) throw new Error("Worker HEAD mismatch.");
+                Object.assign(current, worker);
+                current.attempt = { ...current.attempt, workerReady: true };
+            } else if (worktreePath && reservedCheckout(Object.values(ws.sliceRecords), validSlice, worktreePath)) {
+                throw new Error("Worker checkout already reserved.");
+            }
             const committed = {
                 ...current,
                 revision: prev.revision + 1,
@@ -1504,6 +1630,14 @@ export async function updateSliceStatus({
     );
 }
 
+function assertUniqueWorker(ws, record, path, sessionId, pending = []) {
+    const records = [...Object.values(ws.sliceRecords), ...pending.map(row => row.committed)];
+    if (reservedCheckout(records, record.sliceId, path) || records.some(other => other !== record &&
+        (other.attempt?.id === record.attempt.id || (sessionId && other.childSessionId === sessionId)))) {
+        throw new Error(`Cannot apply change: ambiguous worker match for slice '${record.sliceId}'.`);
+    }
+}
+
 export async function reconcileWorkstream({
     cwd = process.cwd(),
     slug,
@@ -1511,6 +1645,8 @@ export async function reconcileWorkstream({
     externalObservations,
     apply = false,
     expectedRevisions,
+    adapter,
+    loadedSkillVersion,
     lockTimeoutMs,
 } = {}) {
     const { root, topology } = await resolveStoreRoot(cwd, { create: false });
@@ -1530,11 +1666,8 @@ export async function reconcileWorkstream({
               ? await observeLiveGit(cwd, preWs)
               : { baseSha: null, slices: {}, unmatchedWorktrees: [] };
 
-    if (apply !== true) {
-        return reconcile(preWs, gitObs, external);
-    }
-
-    const report = reconcile(preWs, gitObs, external);
+    const report = reconcile(preWs, gitObs, external, provenance(preWs.strategy, adapter, loadedSkillVersion));
+    if (apply !== true) return report;
     const dir = workstreamDir(root, targetSlug);
     const lock = join(dir, "workstream.lock");
 
@@ -1587,7 +1720,7 @@ export async function reconcileWorkstream({
                     continue;
                 }
                 const actionable = sliceFindings.filter((f) =>
-                    ["attach_session", "verdict_drift"].includes(f.code),
+                    ["attach_session", "reattach_branch", "verdict_drift"].includes(f.code),
                 );
                 if (!actionable.length) continue;
 
@@ -1596,13 +1729,21 @@ export async function reconcileWorkstream({
 
                 for (const finding of actionable) {
                     const active = Boolean(current.attempt && current.attempt.releasedAt == null);
-                    if (finding.code === "attach_session") {
-                        if (!active || current.childSessionId === finding.observed) continue;
-                        if (Object.values(ws.sliceRecords).some(other =>
-                            other !== prev && (other.attempt?.id === prev.attempt.id ||
-                                other.childSessionId === finding.observed)) ||
-                            pendingWrites.some(row => row.committed.childSessionId === finding.observed)) {
-                            throw new Error(`Cannot apply reconciliation: ambiguous worker match for slice '${sliceId}'.`);
+                    if (finding.code === "attach_session" || finding.code === "reattach_branch") {
+                        if (!active) continue;
+                        const worker = external.sessions[current.attempt.id][0];
+                        const sessionId = worker.sessionId;
+                        assertUniqueWorker(ws, prev, worker.worktreePath, sessionId, pendingWrites);
+                        let checkout;
+                        if (current.attempt.preflight?.requireCheckout || finding.code === "reattach_branch") {
+                            if (expectedRevisions?.[sliceId] !== current.revision) throw new Error("Missing expected revision.");
+                            if (current.attempt.preflight.launchMode === "remote") {
+                                checkout = { branch: worker.branch };
+                            } else {
+                                checkout = await checkWorker(current.attempt, worker.worktreePath, worker.branch,
+                                    current.headSha ?? current.attempt.baseSha, current.branch);
+                                if (worker.headSha && worker.headSha !== checkout.headSha) throw new Error("Worker HEAD mismatch.");
+                            }
                         }
                         current = transition(
                             current,
@@ -1610,11 +1751,13 @@ export async function reconcileWorkstream({
                                 type: "attach",
                                 attemptId: current.attempt.id,
                                 expectedRevision: current.revision,
-                                childSessionId: finding.observed,
+                                childSessionId: sessionId,
+                                ...checkout,
                             },
                             { now },
                         );
-                        actions.push("attach_session");
+                        if (checkout?.worktreePath) current.attempt = { ...current.attempt, workerReady: true };
+                        actions.push(finding.code);
                     } else if (finding.code === "verdict_drift") {
                         const norm = normalizeRecord(current);
                         if (norm.verification === "stale" && norm.checks.staleAfterRebase === true) {
@@ -1904,11 +2047,20 @@ export async function buildHandoffPacket({
         lines.push(`## Ticket Assignment — \`${plannedSlice.sliceId}\`: ${plannedSlice.title}`, "");
         if (plannedSlice.summary) lines.push(plannedSlice.summary, "");
         const record = ws.sliceRecords[sliceId];
+        if (plannedSlice.noPush) lines.push("- **Local only**: Do not push or open a PR.");
+        if (plannedSlice.requiredInputs?.length) lines.push(`- **Required inputs**: ${plannedSlice.requiredInputs.join(", ")}`);
         if (record?.attempt && record.attempt.releasedAt == null) {
             lines.push(
                 `- **Attempt**: \`${record.attempt.id}\` (revision ${record.revision})`,
                 `- **Pinned Slice Base**: \`${record.attempt.baseBranch}\` at \`${record.attempt.baseSha}\``,
             );
+            const pin = record.attempt.preflight;
+            if (pin?.launchMode === "remote") {
+                lines.push("- **Remote checkout**: Before editing, check the pinned HEAD and required files on the worker. " +
+                    "Report workerProof with sessionId, branch, headSha and inputs via update_slice. Wait for attempt.workerReady=true.");
+            } else if (pin) {
+                lines.push(`- **Checkout**: local from \`${pin.repoRoot}\`. Confirm HEAD and inputs before editing.`);
+            }
         }
         lines.push(
             `- **Depends On**: ${plannedSlice.dependsOn?.length ? plannedSlice.dependsOn.join(", ") : "None (branches from base)"}`,
