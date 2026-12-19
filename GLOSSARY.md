@@ -8,7 +8,7 @@ Keel coordinates changes that several workers can deliver and reviewers can asse
 One delivery goal and the **Slices** needed to reach it.
 
 **Slice**:
-A unit of work with a defined scope, an exit condition, and one intended pull request.
+A unit of work with a defined scope and exit condition. It targets one pull request unless the user requests **Local completion**.
 _Avoid_: Ticket when referring to the work rather than its tracker entry.
 
 **File fence**:
@@ -29,6 +29,12 @@ The exclusive reservation of a **Slice** and its required resources for one **At
 
 **Attempt**:
 One worker's assignment to a **Slice**, including any recovery of that same assignment after an interruption.
+
+**Evidence owner**:
+The worker responsible for collecting and reporting a **Slice**'s check results. A required independent review remains separate.
+
+**Local completion**:
+Acceptance of a **Slice** in the tested checkout without publication. It gives no **Verdict** for a pull request or a dependent **Slice**.
 
 **Verdict**:
 The result of checking a **Slice** against its exit condition and **File fence** at a specific **Slice base** and head revision.
