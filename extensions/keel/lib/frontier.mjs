@@ -1,6 +1,6 @@
 import { assertValidSlug, isValidGitOid } from "./command.mjs";
 import { overlapsReservedFiles } from "./fencing.mjs";
-import { normalizeRecord } from "./state-machine.mjs";
+import { holdsReservation, normalizeRecord } from "./state-machine.mjs";
 
 export function validateSliceGraph(slices) {
     const graph = new Map();
@@ -129,8 +129,7 @@ export function computeFrontier(ws, observations = {}) {
         for (const name of resources(slice)) busy.add(name);
     }
     for (const slice of slices) {
-        const { attempt, implementation } = records.get(slice.sliceId);
-        if (attempt ? attempt.releasedAt == null : implementation === "in_progress") {
+        if (holdsReservation(records.get(slice.sliceId))) {
             reserve(slice);
             owners.push(slice);
         }
@@ -180,7 +179,8 @@ export function computeFrontier(ws, observations = {}) {
             continue;
         }
         if (record.implementation === "blocked") {
-            blocked.push({ ...item, reason: "dependency", waitingOn: [] });
+            const manual = record.pr === "open" && !holdsReservation(record);
+            blocked.push({ ...item, reason: manual ? "manual_continuation" : "dependency", waitingOn: [] });
             continue;
         }
         if (record.pr === "open" || record.implementation === "done" || record.verification === "passed") {

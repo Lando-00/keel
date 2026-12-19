@@ -154,3 +154,63 @@ test("planned and failed launches cannot bypass a blocker", () => {
         assert.equal(step(record, "unpark", {}, answered).state, "planned");
     }
 });
+
+test("an ambiguous release holds the slot and resource until a matching stop is recorded", () => {
+    for (const status of ["pending", "uncertain"]) {
+        const worker = claimed();
+        worker.attempt.delivery = { key: "k", status };
+        const parked = step(worker, "park", blocker);
+        const ambiguous = structuredClone(parked);
+        ambiguous.attempt.releasedAt = live.now;
+        assert.deepEqual(ids(frontier(ambiguous, 1)), []);
+        assert.deepEqual(ids(frontier(ambiguous, 2)), ["d"]);
+        assert.throws(() => step(ambiguous, "unpark", {}, answered), /stopped/);
+        const stop = { ...live, workerStopped: true, now: "2026-12-19T11:10:00Z" };
+        assert.throws(() => step(ambiguous, "release", { attemptId: "wrong" }, stop), /attemptId/);
+        assert.throws(() => step(ambiguous, "release", { attemptId: "first" }), /stopped/);
+        const settled = step(ambiguous, "release", { attemptId: "first" }, stop);
+        assert.equal(settled.attempt.releasedAt, live.now);
+        assert.equal(settled.attempt.stoppedAt, stop.now);
+        for (const stopped of [settled, step(parked, "release", {}, stop)]) {
+            assert.deepEqual(stopped.attempt.delivery, worker.attempt.delivery);
+            assert.deepEqual(ids(frontier(stopped, 1)), ["b"]);
+            assert.deepEqual(ids(frontier(step(stopped, "unpark", {}, answered), 1)), ["a"]);
+        }
+    }
+});
+
+test("a legacy blocked child holds ownership and cannot unpark into an id-less attempt", () => {
+    const legacy = { state: "blocked", revision: 2, childSessionId: "legacy" };
+    assert.deepEqual(ids(frontier(legacy, 1)), []);
+    assert.deepEqual(ids(frontier(legacy, 2)), ["d"]);
+    const parked = { ...legacy, parked: blocker };
+    assert.throws(() => step(parked, "unpark", {}, answered), /stopped/);
+    assert.deepEqual(ids(frontier(parked, 1)), []);
+});
+
+test("a stopped open PR requires manual continuation after its unblock condition is met", () => {
+    const open = step(claimed(), "pr_open", { prUrl: "https://example.org/1", branch: "topic" });
+    const stopped = step(step(open, "park", blocker), "release", {}, { ...live, workerStopped: true });
+    const manual = step(stopped, "unpark", {}, answered);
+    assert.equal(manual.pr, "open");
+    assert.equal(manual.prUrl, open.prUrl);
+    assert.equal(manual.branch, "topic");
+    assert.equal(manual.state, "blocked");
+    assert.throws(() => step(manual, "claim", { attemptId: "new" }), /planned/);
+    const result = frontier(manual, 1);
+    assert.equal(result.blocked.find(item => item.sliceId === "a").reason, "manual_continuation");
+    assert.deepEqual(ids(result), ["b"]);
+});
+
+test("ordered slices cannot reuse a landed parent's files while its delivery remains unresolved", () => {
+    const slices = [{ sliceId: "child", dependsOn: ["a"], files: ["src/shared"] },
+        { sliceId: "a", ownedGlobs: ["src/**"] }, { sliceId: "other", files: ["other"] }];
+    const a = { state: "merged", revision: 3, landedSha: baseSha,
+        attempt: { id: "first", releasedAt: live.now, delivery: { key: "k", status: "uncertain" } } };
+    const ws = { baseBranch: "main", strategy: { slices }, sliceRecords: { a } };
+    const observations = { baseSha, slices: { a: { landingConfirmed: true } } };
+    assert.deepEqual(ids(computeFrontier(ws, observations)), ["other"]);
+    ws.sliceRecords.a = step(a, "release", { attemptId: "first" }, { ...live, workerStopped: true });
+    assert.equal(ws.sliceRecords.a.state, "merged");
+    assert.deepEqual(ids(computeFrontier(ws, observations)), ["child", "other"]);
+});
