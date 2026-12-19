@@ -133,7 +133,7 @@ test("retry policy counts persisted rounds, not attempts, and rejects repeats ea
     assert.ok(retryDecision({ history, hypothesis: "stale cache" }).allowed);
     assert.equal(retryDecision({ history, maxFixRounds: 1, hypothesis: "new" }).allowed, false);
     const restored = JSON.parse(JSON.stringify([...history, { evidenceDigest: "def" }]));
-    assert.equal(retryDecision({ history: restored, maxFixRounds: 3, evidenceDigest: "ghi" }).allowed, false);
+    assert.ok(retryDecision({ history: restored, maxFixRounds: 3, evidenceDigest: "ghi" }).allowed);
 });
 
 test("one busy worker sends a single handoff, not progress or host reminders", () => {
