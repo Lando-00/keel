@@ -50,6 +50,10 @@ test("completion requires the entire plan and no unresolved ownership or launch"
         ws => { ws.sliceRecords.a.malformed = true; },
         ws => { ws.sliceRecords.a.attempt.releasedAt = null; },
         ws => { ws.sliceRecords.a.attempt.delivery.status = "pending"; },
+        ws => {
+            ws.sliceRecords.a.attempt.workerStopped = true;
+            ws.sliceRecords.a.attempt.delivery.status = "pending";
+        },
         ws => { ws.sliceRecords.a.attempt.delivery.status = "uncertain"; },
         ws => { ws.sliceRecords.orphan = { attempt: { id: "old", baseSha } }; },
         ws => { ws.sliceRecords.a.parked = { reason: "wait", owner: "ops", condition: { type: "external", value: "CI" } }; },

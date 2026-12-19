@@ -54,6 +54,77 @@ test("a pending product decision pauses only after external uncertainty clears",
     input.frontier = computeFrontier(ws, input.observations);
     assert.equal(planResume(input).status, "needs_input");
     assert.match(renderResume(input), /Q1: Publish/);
+    ws.stage = "intake";
+    ws.strategy = { selected: null, slices: [] };
+    input.frontier = computeFrontier(ws, input.observations);
+    assert.equal(planResume(input).status, "needs_input");
+    ws.openQuestions = [];
+    assert.equal(planResume(input).status, "inconsistent");
+});
+
+test("released deliveries and legacy blocked workers still own resources and files", () => {
+    for (const status of ["pending", "uncertain", "legacy"]) {
+        const input = snapshot();
+        const { workstream: ws } = input;
+        const rec = ws.sliceRecords.a;
+        rec.implementation = "blocked";
+        if (status === "legacy") {
+            delete rec.attempt;
+            rec.childSessionId = "legacy-worker";
+        } else {
+            rec.attempt.releasedAt = "2026-01-01";
+            rec.attempt.delivery.status = status;
+        }
+        ws.strategy.slices[0].ownedGlobs = ["billing/**"];
+        ws.strategy.slices[2] = { sliceId: "c", files: ["billing/check.js"] };
+        input.findings = [];
+        input.frontier = computeFrontier(ws, input.observations);
+        assert.deepEqual(planResume(input).nextActions, [{ type: "claim", sliceId: "b" }], status);
+        ws.strategy.slices = [ws.strategy.slices[0], ws.strategy.slices[3]];
+        input.frontier = computeFrontier(ws, input.observations);
+        assert.deepEqual(planResume(input).nextActions, [], status);
+    }
+});
+
+test("ordinary edits by a confirmed local worker do not change status or notice identity", () => {
+    const input = snapshot();
+    const { workstream: ws, observations } = input;
+    ws.strategy.slices = ws.strategy.slices.slice(0, 1);
+    ws.sliceRecords.a.childSessionId = "worker";
+    ws.sliceRecords.a.attempt.delivery.status = "confirmed";
+    const external = { sessions: { original: [{ sessionId: "worker", status: "running" }] } };
+    input.frontier = computeFrontier(ws, observations);
+    input.findings = reconcile(ws, observations, external).findings;
+    const before = planResume(input);
+    observations.slices.a.dirty = true;
+    input.findings = reconcile(ws, observations, external).findings;
+    const editing = planResume(input);
+    assert.equal(editing.status, "working");
+    assert.equal(editing.notificationKey, before.notificationKey);
+    assert.doesNotMatch(renderResume(input), /dirty_worktree/);
+    ws.sliceRecords.a.pr = "open";
+    input.frontier = computeFrontier(ws, observations);
+    assert.equal(planResume(input).status, "waiting");
+    assert.match(renderResume(input), /dirty_worktree/);
+});
+
+test("a confirmed stop frees the slot and resource without turning a pending receipt into proof", () => {
+    const input = snapshot();
+    const { workstream: ws } = input;
+    ws.strategy.slices = [ws.strategy.slices[0], ws.strategy.slices[3]];
+    const rec = ws.sliceRecords.a;
+    rec.implementation = "done";
+    rec.attempt.releasedAt = "2026-01-01";
+    input.policy.maxConcurrentWorkers = 1;
+    input.findings = [];
+    input.frontier = computeFrontier(ws, input.observations);
+    assert.deepEqual(planResume(input).nextActions, []);
+    rec.attempt.workerStopped = true;
+    input.frontier = computeFrontier(ws, input.observations);
+    const stopped = planResume(input);
+    assert.deepEqual(stopped.held, []);
+    assert.deepEqual(stopped.nextActions, [{ type: "claim", sliceId: "other" }]);
+    assert.ok(stopped.evidenceGaps.some(g => g.reason === "delivery_pending"));
 });
 
 test("rebuilding the brief after acknowledgement keeps the same identity and omits raw records", () => {
@@ -95,11 +166,33 @@ test("only a human-only wait pauses a schedule", () => {
     assert.equal(planResume(input).status, "waiting");
 });
 
+test("a human gate pauses its entire dependency chain but not an independent external wait", () => {
+    const input = snapshot();
+    const { workstream: ws } = input;
+    ws.strategy.slices = [ws.strategy.slices[0], ws.strategy.slices[2],
+        { sliceId: "tail", dependsOn: ["c"], files: ["tail.js"] }];
+    ws.sliceRecords.a = { implementation: "blocked",
+        parked: { reason: "approval", owner: "operator", condition: { type: "human", value: "approve" } } };
+    input.findings = [];
+    input.frontier = computeFrontier(ws, input.observations);
+    assert.equal(planResume(input).status, "needs_input");
+    const brief = renderResume(input);
+    assert.match(brief, /dependency: c, tail/);
+    assert.match(brief, /approval/);
+    assert.match(brief, /workstream\.json/);
+    ws.strategy.slices.push({ sliceId: "ci", files: ["ci.js"] });
+    ws.sliceRecords.ci = { implementation: "blocked",
+        parked: { reason: "test run", owner: "CI", condition: { type: "external", value: "green" } } };
+    input.frontier = computeFrontier(ws, input.observations);
+    assert.equal(planResume(input).status, "waiting");
+});
+
 test("history retains earlier attempts, delivery receipts, retry and amendment reasons", () => {
     const input = snapshot();
     Object.assign(input.workstream.sliceRecords.a, {
         previousAttempts: [{ id: "older", releaseReason: "spawn_failed", delivery: { key: "old", status: "failed" } }],
         retries: [{ hypothesis: "missing index" }], ownershipAmendments: [{ files: ["index.js"], reason: "index fix" }],
+        parkingHistory: [{ reason: "awaiting sign-off", owner: "ops", proof: "approved" }],
     });
     const { history } = planResume(input);
     assert.equal(history.decisions[0].authority, "human");
@@ -107,4 +200,6 @@ test("history retains earlier attempts, delivery receipts, retry and amendment r
     assert.equal(history.slices[0].attempts[0].releaseReason, "spawn_failed");
     assert.equal(history.slices[0].retries[0].hypothesis, "missing index");
     assert.equal(history.slices[0].amendments[0].reason, "index fix");
+    assert.equal(history.slices[0].parkingHistory[0].proof, "approved");
+    assert.doesNotMatch(renderResume(input), /awaiting sign-off/);
 });
