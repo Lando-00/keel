@@ -1,7 +1,7 @@
 export const PLUGINS = {
     keel: {
         id: "keel",
-        label: "Keel v0.4",
+        label: "Keel v0.5",
         subtitle: "Start with /keel-help. Choose a workflow, check companions and resume saved work.",
         badge: "KEEL",
         tone: "teal",
@@ -39,16 +39,16 @@ export const PLUGINS = {
 export const SCENARIOS = {
     all: {
         id: "all",
-        label: "Full v0.4 Deterministic Flow",
+        label: "Full v0.5 Deterministic Flow",
         summary:
-            "Complete v0.4.0 workflow across GitHub & Azure DevOps: capability profiles, glob-aware fences, atomic claims (cap 2), non-mutating reconcile, SHA-bound verdicts & configured-base PR stacks.",
+            "Complete v0.5.0 workflow across GitHub & Azure DevOps: capability profiles, glob-aware fences, atomic claims (cap 2), non-mutating reconcile, SHA-bound verdicts & configured-base PR stacks.",
         steps: [],
     },
     "auto-tickets": {
         id: "auto-tickets",
         label: "1. Standard -> Atomic Claim & Verify",
         summary:
-            "Default v0.4 flow (profile: standard, learn: false): auto-grill -> taste gate -> disjoint glob fences incl. tests -> atomic claim (cap 2, exclusiveResources[], acquired: true) -> App/CLI worker -> reconcile -> fence+SHA audit -> PR stack.",
+            "Default v0.5 flow (profile: standard, learn: false): auto-grill -> taste gate -> disjoint glob fences incl. tests -> atomic claim (cap 2, exclusiveResources[], acquired: true) -> App/CLI worker -> reconcile -> fence+SHA audit -> PR stack.",
         steps: [
             "keel-entry",
             "grill-docs-auto",

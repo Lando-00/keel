@@ -41,6 +41,9 @@ export async function inspectLaunch(topology, slice, ready, { launchMode, repoRo
     const strict = launchMode !== undefined || slice.requiredInputs !== undefined || slice.newProject !== undefined ||
         slice.noPush === true || repoRoot !== undefined || worktreePath !== undefined;
     const problems = [];
+    if (mode === "remote" && slice.noPush === true) {
+        problems.push("no-push evidence requires a local worker checkout");
+    }
     if ((baseSha !== undefined && pinnedSha !== baseSha) || (targetBranch !== undefined && targetBranch !== branch)) {
         problems.push("requested pin conflicts with resolved base");
     }

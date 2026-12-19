@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0
+
+- Check the repository, pinned tree and required inputs before a worker starts. Explicitly distinguish new projects from missing source files.
+- Allow a worker to claim up to three extra uncontested paths with a reason. Require new evidence or a changed hypothesis for each of at most two retries.
+- Track attempt versions, delivery state and branch changes. Reconcile uncertain launches before retrying.
+- Keep reviewed local results separate from PR verification. Recheck the scoped source and evidence file after changes. Give each ticket one evidence owner.
+
 ## 0.4.0
 
 - Start with `/keel-help` or `/keel-setup`. Review optional companions and save personal defaults for new workstreams.

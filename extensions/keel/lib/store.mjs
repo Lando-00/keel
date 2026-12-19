@@ -20,6 +20,8 @@ import { assertScopedFiles, checkWorker, inspectLaunch, reservedCheckout } from 
 import { provenance } from "./provenance.mjs";
 import { detectForge, initTrackerAndDomainDocs, resolveExternalWorkItem } from "./forge.mjs";
 import { computeFrontier, resolveSliceBase, validateSliceGraph } from "./frontier.mjs";
+import { finishLocal, observeLocal, recordRetry } from "./local-delivery.mjs";
+import { evidencePacket } from "./evidence.mjs";
 import { observeGit, reconcile } from "./reconcile.mjs";
 import { normalizeRecord, recordDelivery, transition } from "./state-machine.mjs";
 import { resolveRepoTopology } from "./topology.mjs";
@@ -786,7 +788,7 @@ async function observeLiveGit(cwd, ws) {
             viewRecords[sliceId] = rec;
         }
     }
-    return observeGit({ cwd, ws: { ...ws, sliceRecords: viewRecords } });
+    return observeLocal(ws, await observeGit({ cwd, ws: { ...ws, sliceRecords: viewRecords } }));
 }
 
 async function isGitAncestor(cwd, ancestorSha, descendantSha) {
@@ -1069,6 +1071,29 @@ function commitSlice(root, slug, record) {
     atomicWriteJson(join(dir, "slices", `${record.sliceId}.json`), record);
     refreshBriefInLock(root, slug, record, "slice");
     return record;
+}
+
+export async function recordWorkerEvidence({ cwd = process.cwd(), slug, sliceId, action, ...request }) {
+    assertValidSlug(sliceId, "sliceId");
+    const { root } = await resolveStoreRoot(cwd, { create: false });
+    const target = resolveTargetSlug(root, slug);
+    const dir = workstreamDir(root, target);
+    return withFileLock(join(dir, "workstream.lock"), async () => {
+        const ws = loadMergedWorkstream(root, target);
+        if (!ws) throw new Error(`Unknown workstream '${target}'.`);
+        const { slice, record } = sliceRecord(ws, sliceId);
+        let next;
+        if (action === "record_retry") {
+            next = recordRetry(slice, record, request);
+        } else if (action === "complete_local") {
+            const live = await observeGit({ cwd, ws });
+            next = await finishLocal(slice, record, live.slices[sliceId], request);
+            if (next === record) return record;
+        } else {
+            throw new Error(`Unknown evidence action '${action}'.`);
+        }
+        return commitSlice(root, target, { ...next, updatedAt: new Date().toISOString() });
+    });
 }
 
 export async function claimSlice({
@@ -1720,7 +1745,7 @@ export async function reconcileWorkstream({
                     continue;
                 }
                 const actionable = sliceFindings.filter((f) =>
-                    ["attach_session", "reattach_branch", "verdict_drift"].includes(f.code),
+                    ["attach_session", "reattach_branch", "verdict_drift", "local_drift"].includes(f.code),
                 );
                 if (!actionable.length) continue;
 
@@ -1758,6 +1783,12 @@ export async function reconcileWorkstream({
                         );
                         if (checkout?.worktreePath) current.attempt = { ...current.attempt, workerReady: true };
                         actions.push(finding.code);
+                    } else if (finding.code === "local_drift") {
+                        if (current.localCompletion?.status !== "current") continue;
+                        const live = await observeLiveGit(cwd, ws);
+                        if (live.slices[sliceId]?.localStatus === "current") continue;
+                        current = normalizeRecord({ ...current, localCompletion: { ...current.localCompletion, status: "stale" } });
+                        actions.push("local_drift");
                     } else if (finding.code === "verdict_drift") {
                         const norm = normalizeRecord(current);
                         if (norm.verification === "stale" && norm.checks.staleAfterRebase === true) {
@@ -2091,9 +2122,17 @@ export async function buildHandoffPacket({
         lines.push(
             `- **Checkable Exit Predicate**: \`${plannedSlice.exitPredicate || "Tests, typecheck, and 2-axis code-review pass"}\``,
         );
-        lines.push(
-            `- **Autonomy & Retry Ceiling**: Drive autonomously until the Exit Predicate passes. Cap self-fix loops at **${plannedSlice.maxFixRounds || 2} rounds** — if a blocking failure survives round ${plannedSlice.maxFixRounds || 2}, stop and report exact evidence to the coordinator rather than spinning.`,
-        );
+        const limit = Math.min(2, plannedSlice.maxFixRounds || 2);
+        lines.push(evidencePacket({
+            outcome: plannedSlice.summary || plannedSlice.title,
+            invariants: plannedSlice.noPush ? "Local only. No commit, push or PR." : "Verify the pinned comparison before delivery.",
+            scope: fence.length ? fence : "No edits until ownership is established.",
+            evidenceOwner: record?.attempt?.id || plannedSlice.sliceId,
+            exitChecks: plannedSlice.verificationCmds?.length ? plannedSlice.verificationCmds : plannedSlice.exitPredicate || "Check the outcome and review the diff.",
+            stopCondition: `Cap self-fix loops at **${limit} rounds** (${record?.retries?.length ?? 0} used). Use record_retry before each fix. Escalate when evidence repeats or the limit is reached.`,
+        }));
+        lines.push("Use amend_ownership before editing additional paths. Limit: three uncontested files across attempts.");
+        if (plannedSlice.noPush) lines.push("Keep the receipt. Submit complete_local with outcome, review, evidence path and passing checks.");
 
         if (carvePlan?.ledger && carveInventory?.hunks) {
             const assigned = carveInventory.hunks.filter((h) => {

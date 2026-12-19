@@ -46,7 +46,8 @@ export function formatWorkstreamSummary(ws, frontier, report) {
             const rec = ws.sliceRecords?.[s.sliceId];
             const item = waiting.get(s.sliceId);
             const reason = item?.reason ?? (rec?.checks?.staleAfterRebase ? "stale" : null);
-            const state = reason ? `waiting: ${reason}` : rec?.state || "planned";
+            const local = frontier?.localCompleted?.some(item => item.sliceId === s.sliceId);
+            const state = local ? "local complete, no PR verdict" : reason ? `waiting: ${reason}` : rec?.state || "planned";
             const parents = item?.waitingOn?.length ? ` (needs ${item.waitingOn.join(", ")})` : "";
             const pr = rec?.prUrl || (rec?.prNumber ? `PR #${rec.prNumber}` : "");
             const receipt = rec?.attempt?.releasedAt ? null : rec?.attempt?.delivery?.status;

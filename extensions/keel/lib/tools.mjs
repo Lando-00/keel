@@ -30,6 +30,7 @@ import {
     recordLearnSession,
     recordQuestion,
     recordSpike,
+    recordWorkerEvidence,
     releaseSlice,
     reserveLearnSession,
     setPrStrategy,
@@ -122,6 +123,9 @@ export async function dispatchWorkstreamTool(args = {}, cwd = process.cwd(), ada
         case "claim": {
             return JSON.stringify(await claimSlice({ ...args, cwd, adapter, preflightOnly: action === "preflight" }), null, 2);
         }
+        case "complete_local":
+        case "record_retry":
+            return JSON.stringify(await recordWorkerEvidence({ ...args, cwd }), null, 2);
         case "amend_ownership":
             return JSON.stringify(await amendOwnership({ ...args, cwd }), null, 2);
         case "release":

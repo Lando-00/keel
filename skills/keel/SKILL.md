@@ -4,7 +4,7 @@ description: "Plan, claim, reconcile, and verify work across GitHub and Azure De
 user-invocable: true
 metadata:
   author: Lando-00
-  version: 0.4.0
+  version: 0.5.0
 ---
 
 # Keel
@@ -35,7 +35,7 @@ Invoke the `grill-docs` skill (`auto` mode by default; `interactive` mode only w
 
 1. Call `keel_advise_skills` with the requested profile and available host tools. Use `quick` for small regressions, `standard` by default, or `full` for extended risk review. `learn` adds teaching to standard delivery. Users can also request teaching with any profile. Run only relevant, available skills.
 2. Select the PR strategy and count using [`references/pr-strategies.md`](references/pr-strategies.md).
-3. Lock the policy and slice graph with `set_strategy`. Declare all source and test paths, exclusive resources and a checkable exit command for each slice. Parallel file fences must not overlap, even on paths that do not exist yet. Reserve dependencies for code prerequisites.
+3. Lock the policy and slice graph with `set_strategy`. Separate required existing inputs from new outputs. Declare a new project only for intentional greenfield work. Record explicit no-push requests on the affected slices. Declare source and test ownership, exclusive resources and a checkable exit command. Parallel file fences must not overlap. Reserve dependencies for code prerequisites.
 4. Separate required inputs from new outputs. Record explicit no-push requests. Give each slice one evidence owner, an outcome, invariants, scope, exit checks, a stop condition and a reporting policy. Suggest methods rather than prescribing them.
 
 **Done when:** `keel_workstream` holds a locked strategy and an acyclic, file-fenced slice graph (or explicit spike hypotheses for `spike-then-carve`).
