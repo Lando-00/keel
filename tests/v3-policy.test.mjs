@@ -194,6 +194,7 @@ test("read-only drift and unknown publication never unlock a child", () => {
 
 test("reserve resources and capacity in plan order including later workers", () => {
     const ws = stream([slice("A", [], ["db"]), slice("B", [], ["db"]), slice("C", [], ["cpu"]), slice("D")]);
+    ws.strategy.maxConcurrentWorkers = 2;
     const result = computeFrontier(ws, observed);
     assert.deepEqual(ids(result.ready), ["A", "C"]);
     assert.deepEqual(result.blocked.map(row => row.reason), ["resource", "capacity"]);

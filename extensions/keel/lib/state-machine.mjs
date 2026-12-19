@@ -123,12 +123,61 @@ function reserve(record, event, evidence) {
     return { record, acquired: true };
 }
 
+const nonempty = value => typeof value === "string" && value.trim() !== "";
+
+export function holdsReservation({ attempt, implementation, childSessionId }) {
+    if (!attempt) return implementation === "in_progress" || (implementation !== "done" && Boolean(childSessionId));
+    return !attempt.releasedAt || (attempt.workerStopped !== true &&
+        ["pending", "uncertain"].includes(attempt.delivery?.status));
+}
+
+function validCondition(condition) {
+    return ["human", "dependency", "external"].includes(condition?.type) && nonempty(condition.value);
+}
+
+function park(record, { reason, owner, condition }) {
+    if (record.parked || !["planned", "in_progress", "blocked"].includes(record.implementation) ||
+        (!record.attempt && record.implementation !== "planned")) {
+        throw new Error("Only planned work or an unfinished attempt can park.");
+    }
+    if (!nonempty(reason) || !nonempty(owner) || !validCondition(condition)) {
+        throw new Error("Parking requires a reason, owner and observable condition.");
+    }
+    record.parked = {
+        reason: reason.trim(), owner: owner.trim(), condition: { type: condition.type, value: condition.value.trim() },
+    };
+    record.implementation = "blocked";
+    if (record.verification === "passed") invalidate(record);
+}
+
+function unpark(record, active, evidence) {
+    if (!active && holdsReservation(record)) {
+        throw new Error("Confirm the worker stopped before reactivating unresolved ownership.");
+    }
+    const condition = record.parked?.condition;
+    if (!validCondition(condition) || record.implementation !== "blocked" || !nonempty(evidence?.proof) ||
+        evidence.type !== condition.type || evidence.value !== condition.value) {
+        throw new Error("Unparking requires evidence for the parked condition.");
+    }
+    record.parkingHistory = [...(record.parkingHistory ?? []), {
+        ...record.parked, proof: evidence.proof.trim(), revision: record.revision + 1, attemptId: record.attempt?.id ?? null,
+    }];
+    delete record.parked;
+    record.implementation = active ? "in_progress" : record.pr === "open" ? "blocked" : "planned";
+    if (!active && record.childSessionId) {
+        record.attempt = { ...record.attempt, childSessionId: record.childSessionId };
+        record.childSessionId = null;
+    }
+}
+
 export function transition(record, event, evidence = {}) {
     const next = normalizeRecord(record);
     const { type, attemptId, expectedRevision } = event;
     const active = next.attempt && next.attempt.releasedAt == null;
-    if (next.pr === "merged") throw new Error("A merged slice is terminal.");
-    if (type === "claim" && attemptId && next.attempt?.id === attemptId) {
+    const confirmingStop = type === "release" && !active && next.attempt?.id && holdsReservation(next);
+    if (next.pr === "merged" && !confirmingStop) throw new Error("A merged slice is terminal.");
+    if (type === "claim" && attemptId && (next.attempt?.id === attemptId ||
+        next.previousAttempts?.some(attempt => attempt.id === attemptId))) {
         return { record: next, acquired: false };
     }
     if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0 || expectedRevision !== next.revision) {
@@ -139,17 +188,34 @@ export function transition(record, event, evidence = {}) {
         throw new Error("Only verify and update accept checks.");
     }
     if (type === "claim") {
-        if (active || next.state !== "planned") throw new Error("Can only claim planned work.");
+        if (holdsReservation(next) || next.parked || next.state !== "planned") throw new Error("Can only claim planned work.");
         return reserve(next, event, evidence);
+    }
+    if (confirmingStop) {
+        if (attemptId !== next.attempt.id || evidence.workerStopped !== true) {
+            throw new Error("Confirm the stopped worker with its matching attemptId.");
+        }
+        next.attempt = { ...next.attempt, workerStopped: true, stoppedAt: timestamp(evidence) };
+        next.revision++;
+        return next;
     }
     if (active ? !attemptId || attemptId !== next.attempt.id : attemptId != null) {
         throw new Error("Missing or superseded attemptId.");
     }
-    if (!active) {
+    if (next.parked && !["unpark", "release", "attach", "invalidate"].includes(type)) {
+        throw new Error("Unpark with condition evidence before continuing.");
+    }
+    const parking = type === "park" || type === "unpark";
+    if (!active && !parking) {
         const delivery = ["pr_open", "pr_close", "verify", "invalidate", "merge"].includes(type);
         if (!next.attempt || next.implementation !== "done" || !(delivery || (type === "update" && evidence.coordinator === true))) {
             throw new Error("Worker writes require an active attempt.");
         }
+    }
+    if ((parking || next.parked) && [...refFields, ...metadata].some(key =>
+        key !== "notes" && event[key] !== undefined && event[key] !== next[key] &&
+        !(type === "attach" && next[key] == null))) {
+        throw new Error("Cannot replace checkout or worker identity while parked.");
     }
     if (next.childSessionId && event.childSessionId !== undefined && event.childSessionId !== next.childSessionId) {
         throw new Error("Attempt already attached to another session.");
@@ -168,6 +234,12 @@ export function transition(record, event, evidence = {}) {
     }
     if (drift) invalidate(next);
     switch (type) {
+        case "park":
+            park(next, event);
+            break;
+        case "unpark":
+            unpark(next, active, evidence.conditionEvidence);
+            break;
         case "attach":
             if (!event.childSessionId && !event.branch && !event.worktreePath) {
                 throw new Error("Attach requires a session, branch or worktree.");
@@ -184,7 +256,7 @@ export function transition(record, event, evidence = {}) {
         case "finish":
             if (next.implementation !== "in_progress") throw new Error("Only running work can finish.");
             next.implementation = "done";
-            next.attempt = { ...next.attempt, releasedAt: timestamp(evidence) };
+            next.attempt = { ...next.attempt, releasedAt: timestamp(evidence), workerStopped: true };
             break;
         case "pr_open":
             next.pr = "open";
@@ -219,10 +291,11 @@ export function transition(record, event, evidence = {}) {
                 throw new Error("Confirm failed spawn or stopped worker before release.");
             }
             next.attempt = { ...next.attempt, releasedAt: timestamp(evidence) };
+            if (evidence.workerStopped === true) next.attempt.workerStopped = true;
             if (evidence.spawnFailed && !evidence.workerStopped && next.attempt.delivery) {
                 next.attempt = recordDelivery(next.attempt, next.attempt.delivery.key, "failed");
             }
-            next.implementation = evidence.spawnFailed && !next.childSessionId && !next.branch &&
+            next.implementation = !next.parked && evidence.spawnFailed && !next.childSessionId && !next.branch &&
                 !next.worktreePath && !next.headSha && next.pr === "none" ? "planned" : "blocked";
             break;
         case "update":

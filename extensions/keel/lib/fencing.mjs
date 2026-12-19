@@ -61,6 +61,13 @@ function overlaps(left, right) {
     return intersect(left, right, (a, b) => intersect(a, b, (x, y) => x === y));
 }
 
+export function overlapsReservedFiles(slice, reserved) {
+    if (!reserved.length) return false;
+    const fence = compileFence(slice);
+    return reserved.some(other => compileFence(other).some(right =>
+        fence.some(left => overlaps(left.parts, right.parts))));
+}
+
 export function validateParallelFileFencing(slices) {
     const byId = new Map(slices.map((slice) => [slice.sliceId, slice]));
     const fences = slices.map(compileFence);
@@ -116,25 +123,42 @@ export function validateDispatchPolicy(slice) {
         if (slice[key] !== undefined && typeof slice[key] !== "boolean") throw new Error(`Invalid ${key}.`);
     }
     if (slice.requiredInputs !== undefined) slice.requiredInputs = exactPaths(slice.requiredInputs);
-    if (slice.amendmentGlobs !== undefined) {
-        if (!Array.isArray(slice.amendmentGlobs)) throw new Error("Invalid amendmentGlobs.");
-        for (const pattern of slice.amendmentGlobs) compilePath(pattern, "glob");
+    for (const key of ["amendmentGlobs", "protectedGlobs"]) {
+        if (slice[key] === undefined) continue;
+        if (!Array.isArray(slice[key])) throw new Error(`Invalid ${key}.`);
+        for (const pattern of slice[key]) compilePath(pattern, "glob");
     }
 }
 
-export function ownershipDelta(slices, slice, record, files) {
+export function ownershipDelta(slices, slice, record, files, {
+    widen = false, coordinator, reason, expectedRevision, protectedGlobs = [],
+} = {}) {
     const requested = exactPaths(files);
     if (!requested.length) throw new Error("Ownership requires at least one file.");
+    if (widen !== false) {
+        if (widen !== true || coordinator !== true || typeof reason !== "string" || !reason.trim()) {
+            throw new Error("Widening requires a coordinator and an in-goal reason.");
+        }
+        if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0 || expectedRevision !== record.revision) {
+            throw new Error("Missing or stale expectedRevision.");
+        }
+    }
     const added = pathsOutsideFence(slice, requested);
     if (!added.length) return [];
+    for (const exclusions of [slice.protectedGlobs, protectedGlobs]) {
+        if (exclusions === undefined) continue;
+        if (!Array.isArray(exclusions)) throw new Error("Invalid protectedGlobs.");
+        if (exclusions.length && pathsOutsideFence({ ownedGlobs: exclusions }, added).length !== added.length) {
+            throw new Error("Cannot amend protected paths.");
+        }
+    }
     const prior = (record.ownershipAmendments ?? []).flatMap(entry => entry.files);
-    if (prior.length + added.length > 3) throw new Error("Three-file allowance exceeded. Escalate to coordinator.");
     const scope = slice.amendmentGlobs ?? [
-        ...slice.files.filter(path => !prior.includes(path)).map(path =>
+        ...(slice.files ?? []).filter(path => !prior.includes(path)).map(path =>
             posix.join(posix.dirname(path.replaceAll("\\", "/")), "*")),
         "test/**", "tests/**",
     ];
-    if (!scope.length || pathsOutsideFence({ ownedGlobs: scope }, added).length) {
+    if (!widen && (!scope.length || pathsOutsideFence({ ownedGlobs: scope }, added).length)) {
         throw new Error("Outside agreed amendment scope. Escalate to coordinator.");
     }
     for (const other of slices) {

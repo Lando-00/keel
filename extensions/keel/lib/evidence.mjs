@@ -150,8 +150,14 @@ export function hasPairedMeasurements({ signal, measuredSignal, warmedUp, pairs,
 
 const normalize = value => text(value) ? value.trim().toLowerCase().replace(/\s+/g, " ") : "";
 
-export function retryDecision({ history = [], hypothesis, evidenceDigest, maxFixRounds = 2 }) {
-    if (!Array.isArray(history) || !Number.isInteger(maxFixRounds) || history.length >= Math.min(2, maxFixRounds)) {
+export function retryDecision({ history = [], hypothesis, evidenceDigest, maxFixRounds = null }) {
+    if (!Array.isArray(history) || history.some(entry => !text(entry?.hypothesis) && !text(entry?.evidenceDigest))) {
+        return { allowed: false, reason: "Invalid retry history. Escalate to the coordinator." };
+    }
+    if (maxFixRounds !== null && (!Number.isSafeInteger(maxFixRounds) || maxFixRounds < 0)) {
+        return { allowed: false, reason: "Invalid retry limit." };
+    }
+    if (maxFixRounds !== null && history.length >= maxFixRounds) {
         return { allowed: false, reason: "Retry limit reached. Escalate to the coordinator." };
     }
     const cause = normalize(hypothesis);
