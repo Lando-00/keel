@@ -1,4 +1,5 @@
 import { assertValidSlug, isValidGitOid } from "./command.mjs";
+import { overlapsReservedFiles } from "./fencing.mjs";
 import { normalizeRecord } from "./state-machine.mjs";
 
 export function validateSliceGraph(slices) {
@@ -37,12 +38,13 @@ function invalidRecord(id, record) {
 }
 
 function landed(record, observation) {
-    return record.pr === "merged" && isValidGitOid(record.landedSha) &&
+    return !record.parked && record.pr === "merged" && isValidGitOid(record.landedSha) &&
         observation?.landingConfirmed === true &&
         (observation.landedSha === undefined || observation.landedSha === record.landedSha);
 }
 
 function freshness(record, observation, base) {
+    if (record.parked) return "dependency";
     if (record.verification === "stale" || base.retargetRequired) return "stale";
     if (record.state !== "verified") return "dependency";
     if (base.blockedReason) return base.blockedReason;
@@ -115,17 +117,23 @@ function resources(slice) {
 
 export function computeFrontier(ws, observations = {}) {
     const { slices, records, observed, resolve } = policy(ws, observations);
-    const limit = ws.strategy?.maxConcurrentWorkers ?? 2;
-    if (!Number.isSafeInteger(limit) || limit < 1) throw new Error("Invalid maxConcurrentWorkers.");
+    const limit = ws.strategy?.maxConcurrentWorkers;
+    const { hostLimit } = observations;
+    if (limit != null && (!Number.isSafeInteger(limit) || limit < 1)) throw new Error("Invalid maxConcurrentWorkers.");
+    if (hostLimit != null && (!Number.isSafeInteger(hostLimit) || hostLimit < 0)) throw new Error("Invalid hostLimit.");
     const busy = new Set();
-    let available = limit;
+    const owners = [];
+    let available = Math.min(limit ?? slices.length, hostLimit ?? slices.length);
     function reserve(slice) {
         available--;
         for (const name of resources(slice)) busy.add(name);
     }
     for (const slice of slices) {
         const { attempt, implementation } = records.get(slice.sliceId);
-        if (attempt ? attempt.releasedAt == null : implementation === "in_progress") reserve(slice);
+        if (attempt ? attempt.releasedAt == null : implementation === "in_progress") {
+            reserve(slice);
+            owners.push(slice);
+        }
     }
 
     const ready = [];
@@ -149,6 +157,10 @@ export function computeFrontier(ws, observations = {}) {
         };
         if (invalidRecord(sliceId, record)) {
             blocked.push({ ...item, reason: "unknown", waitingOn: [] });
+            continue;
+        }
+        if (record.parked) {
+            blocked.push({ ...item, reason: "parked", parked: record.parked, waitingOn: [] });
             continue;
         }
         if (record.pr === "merged") {
@@ -189,7 +201,9 @@ export function computeFrontier(ws, observations = {}) {
         if (record.state !== "planned" || (!slice.files?.length && !slice.ownedGlobs?.length)) reason = "unknown";
         else if (base.retargetRequired) reason = "stale";
         else if (!reason && available <= 0) reason = "capacity";
-        else if (!reason && resources(slice).some(name => busy.has(name))) reason = "resource";
+        else if (!reason && (resources(slice).some(name => busy.has(name)) || overlapsReservedFiles(slice, owners))) {
+            reason = "resource";
+        }
         if (reason) {
             const waitingOn = dependsOn.filter(id => !landed(records.get(id), observed[id]));
             blocked.push({ ...item, reason, waitingOn: base.blockedReason ? waitingOn : [] });

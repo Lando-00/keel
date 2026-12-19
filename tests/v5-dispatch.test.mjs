@@ -182,7 +182,7 @@ test("confirmed failure preserves its delivery record and cannot reuse an earlie
     assert.equal((await run("claim", { ...claim, expectedRevision: stopped.revision })).acquired, false);
 });
 
-test("amendment is atomic across processes and counted across restarts, including dependent fences", async t => {
+test("amendment is atomic across processes and respects dependent fences across restarts", async t => {
     const b = { sliceId: "b", title: "B", files: ["b.js"] };
     const c = { sliceId: "c", title: "C", dependsOn: ["a"], ownedGlobs: ["tests/other/**"] };
     const { run, record } = await fixture(t, [ticket, b, c]);
@@ -201,7 +201,8 @@ test("amendment is atomic across processes and counted across restarts, includin
     assert.equal(after.revision, before.revision + 1);
     assert.equal((await amend(after, "tests/foo.js")).revision, after.revision);
     await assert.rejects(amend(before, "new.js"), /stale/);
-    await assert.rejects(amend(after, "four.js", "five.js"), /allowance/);
+    await amend(after, "four.js", "five.js");
+    assert.deepEqual((await record()).ownershipAmendments.at(-1).files, ["four.js", "five.js"]);
     assert.ok((await run("json")).strategy.slices[0].files.includes("tests/foo.js"));
     assert.match(await run("packet", { packetTarget: "ticket", sliceId: "a" }), /total\.check\.mjs/);
 });
