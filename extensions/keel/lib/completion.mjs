@@ -1,4 +1,5 @@
 import { isValidGitOid, isValidSlug } from "./command.mjs";
+import { validateParallelFileFencing } from "./fencing.mjs";
 import { computeFrontier } from "./frontier.mjs";
 import { normalizeRecord } from "./state-machine.mjs";
 
@@ -49,6 +50,26 @@ function proven(slice, rec, { key, digest }) {
     return key === "completed" && (rec.pr === "merged" || (rec.pr === "open" && rec.verification === "passed"));
 }
 
+function reservationConflict(candidate, owners) {
+    for (const owner of owners) {
+        if (owner.exclusiveResources?.some(name =>
+            candidate.exclusiveResources?.some(other => other.trim() === name.trim()))) return "resource";
+        try {
+            // A dependency edge cannot waive a live reservation.
+            validateParallelFileFencing([{ ...owner, dependsOn: [] }, { ...candidate, dependsOn: [] }]);
+        } catch (error) {
+            if (!(error instanceof Error)) throw error;
+            return "file_fence";
+        }
+    }
+}
+
+function editing(rec) {
+    return rec?.implementation === "in_progress" && rec.pr === "none" && !rec.parked &&
+        text(rec.childSessionId) && rec.attempt?.delivery?.status === "confirmed" &&
+        !rec.attempt.releasedAt && rec.attempt.preflight?.launchMode !== "remote";
+}
+
 export function auditCompletion(snapshot) {
     const { workstream: ws, observations, findings, frontier, policy } = snapshot ?? {};
     const held = [], parked = [], evidenceGaps = [], nextActions = [];
@@ -62,11 +83,11 @@ export function auditCompletion(snapshot) {
         return result("inconsistent");
     }
 
-    const slices = ws?.strategy?.slices;
+    const slices = ws?.strategy?.slices ?? [];
     const explore = ws?.strategy?.profile === "explore";
-    if (!isValidSlug(ws?.slug) || !text(ws.strategy?.selected) || !Array.isArray(slices) ||
-        (!explore && !slices.length) || !object(ws.sliceRecords)) return inconsistent("missing_plan");
-    if (slices.some(s => !isValidSlug(s?.sliceId) || (s.noPush != null && typeof s.noPush !== "boolean"))) {
+    if (!isValidSlug(ws?.slug) || !Array.isArray(slices) || !object(ws.sliceRecords)) return inconsistent("missing_plan");
+    if (slices.some(s => !isValidSlug(s?.sliceId) || (s.noPush != null && typeof s.noPush !== "boolean") ||
+        (s.exclusiveResources != null && (!Array.isArray(s.exclusiveResources) || !s.exclusiveResources.every(text))))) {
         return inconsistent("invalid_slice");
     }
     const ids = new Set(slices.map(slice => slice?.sliceId));
@@ -86,6 +107,11 @@ export function auditCompletion(snapshot) {
     }
     const product = questions.filter(q => q.kind === "product" && q.status === "open");
     for (const q of product) gap(null, `product_decision:${q.id}`);
+    if (!text(ws.strategy?.selected) || (!explore && !slices.length)) {
+        if (!slices.length && product.length && !Object.keys(ws.sliceRecords).length && !findings.length &&
+            !questions.some(q => q.status === "open" && q.kind === "empirical")) return result("needs_input");
+        return inconsistent("missing_plan");
+    }
     const records = new Map();
     for (const id of Object.keys(ws.sliceRecords).sort()) {
         const raw = ws.sliceRecords[id];
@@ -98,7 +124,7 @@ export function auditCompletion(snapshot) {
             (childSessionId && rec.implementation !== "done");
         const delivery = attempt?.delivery;
         const pending = delivery && ["pending", "uncertain"].includes(delivery.status);
-        if (active || pending) {
+        if (active || (pending && attempt.workerStopped !== true)) {
             held.push({ sliceId: id, attemptId: attempt?.id, deliveryKey: delivery?.key,
                 deliveryStatus: delivery?.status, childSessionId, baseSha: attempt?.baseSha });
         }
@@ -116,12 +142,18 @@ export function auditCompletion(snapshot) {
         return inconsistent("invalid_frontier");
     }
     if (!fresh) return inconsistent("invalid_frontier");
-    const blocked = new Set([...held, ...parked].map(item => item.sliceId));
+    const blocked = new Set(held.map(item => item.sliceId));
+    const owners = slices.filter(s => blocked.has(s.sliceId));
+    for (const gap of evidenceGaps) {
+        if (gap.sliceId) blocked.add(gap.sliceId);
+    }
+    for (const p of parked) blocked.add(p.sliceId);
     for (const finding of findings) {
         if (!text(finding?.code) || (finding.sliceId != null && !ids.has(finding.sliceId))) {
             return inconsistent("invalid_finding");
         }
         if (finding.code === "unrelated_changes") continue;
+        if (finding.code === "dirty_worktree" && editing(records.get(finding.sliceId))) continue;
         gap(finding.sliceId ?? null, finding.code);
         if (finding.code !== "orphan_worktree") blocked.add(finding.sliceId ?? null);
     }
@@ -158,9 +190,12 @@ export function auditCompletion(snapshot) {
     for (const { sliceId, dependsOn = [] } of slices) {
         if (verified.has(sliceId) && !dependsOn.every(gitReady)) gap(sliceId, "dependency");
     }
-    let slots = policy.maxConcurrentWorkers == null ? Infinity : policy.maxConcurrentWorkers - held.length;
-    for (const { sliceId: id, dependsOn = [] } of candidates) {
+    let slots = Math.min(policy.maxConcurrentWorkers ?? Infinity, observations.hostLimit ?? Infinity) - held.length;
+    for (const candidate of candidates) {
+        const { sliceId: id, dependsOn = [] } = candidate;
+        const conflict = reservationConflict(candidate, owners);
         if (!dependsOn.every(gitReady)) gap(id, "dependency");
+        else if (conflict) gap(id, conflict);
         else if (slots <= 0) gap(id, "capacity");
         else if (!product.length && !blocked.has(null) && isValidGitOid(observations.baseSha)) {
             nextActions.push({ type: "claim", sliceId: id });
@@ -174,8 +209,18 @@ export function auditCompletion(snapshot) {
         return result(running ? "working" : "waiting");
     }
     if (parked.length || evidenceGaps.length) {
-        const humanOnly = parked.every(p => p.condition.type === "human") &&
-            evidenceGaps.length === product.length;
+        const human = new Set(parked.filter(p => p.condition.type === "human").map(p => p.sliceId));
+        const dependent = new Set(evidenceGaps.filter(g => g.reason === "dependency").map(g => g.sliceId));
+        function waitsForHuman(id) {
+            if (human.has(id)) return true;
+            if (!dependent.has(id) || (records.get(id)?.implementation ?? "planned") !== "planned") return false;
+            const unmet = dependencies.get(id)?.filter(parent => !gitReady(parent));
+            if (!unmet?.length || !unmet.every(waitsForHuman)) return false;
+            human.add(id);
+            return true;
+        }
+        const humanOnly = parked.every(p => p.condition.type === "human") && evidenceGaps.every(g =>
+            g.reason.startsWith("product_decision:") || (g.reason === "dependency" && waitsForHuman(g.sliceId)));
         return result(humanOnly ? "needs_input" : "waiting");
     }
     return result(verified.size === slices.length ? "complete" : "waiting");

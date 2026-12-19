@@ -26,6 +26,7 @@ function historyFor(ws) {
         slices.push({
             sliceId: id, revision: rec.revision, attempts, retries: list(rec.retries),
             amendments: list(rec.ownershipAmendments), parked: rec.parked, blocker: rec.blocker,
+            parkingHistory: list(rec.parkingHistory),
             verification: rec.verification, checks: rec.checks, landedSha: rec.landedSha,
             localStatus: rec.localCompletion?.status, digest: rec.localCompletion?.digest,
         });
@@ -46,7 +47,8 @@ export function planResume(snapshot) {
     });
     const notificationKey = fingerprint({
         ...audit, decisions: history.decisions, baseSha: snapshot?.observations?.baseSha,
-        questions: ws.openQuestions, findings: list(snapshot?.findings).map(f => f?.observed),
+        questions: ws.openQuestions, findings: list(snapshot?.findings)
+            .filter(f => f?.code !== "dirty_worktree").map(f => f?.observed),
     });
     return { ...audit, history, snapshotRevision, notificationKey };
 }
@@ -67,16 +69,19 @@ export function renderResume(snapshot) {
         `Base: ${line(ws.baseBranch)} at ${line(observations?.baseSha)}`,
         `Publication: ${line(policy?.publication)} | No automatic merge | ${policy?.scheduled ? "Scheduled" : "Manual"}`,
         `Worker limit: ${policy?.maxConcurrentWorkers ?? "adaptive"}`,
-        "", "## Decisions",
     ];
+    if (plan.history.decisions.length || ws.agreedSeams?.length) lines.push("", "## Decisions");
     for (const d of plan.history.decisions) {
         lines.push(`- ${line(d.id)} (${line(d.authority)}) ${line(d.topic)}: ${line(d.decision)}. ${line(d.rationale)}`);
     }
     for (const seam of list(ws.agreedSeams)) lines.push(`- Constraint: ${line(seam)}`);
-    lines.push("", "## Workers and blockers");
+    if (plan.held.length || plan.parked.length || plan.evidenceGaps.length || list(ws.openQuestions).some(q => q?.status === "open")) {
+        lines.push("", "## Workers and blockers");
+    }
+    if (plan.held.length) lines.push("Do not relaunch held workers.");
     for (const h of plan.held) {
         lines.push(`- ${line(h.sliceId)} held: ${line(h.attemptId)} at ${line(h.baseSha)}, ` +
-            `session ${line(h.childSessionId)}, delivery ${line(h.deliveryStatus)}. Do not relaunch.`);
+            `session ${line(h.childSessionId)}, delivery ${line(h.deliveryStatus)}.`);
     }
     for (const p of plan.parked) {
         lines.push(`- ${line(p.sliceId)} parked by ${line(p.owner)}: ${line(p.reason)}. ` +
@@ -85,7 +90,7 @@ export function renderResume(snapshot) {
     for (const q of list(ws.openQuestions)) {
         if (q?.status === "open") lines.push(`- ${line(q.id)}: ${line(q.question)}`);
     }
-    const groups = Map.groupBy(plan.evidenceGaps, gap => gap.reason);
+    const groups = Map.groupBy(plan.evidenceGaps.filter(g => !g.reason.startsWith("product_decision:")), gap => gap.reason);
     for (const [reason, gaps] of groups) {
         const ids = gaps.map(g => line(g.sliceId ?? ws.slug));
         lines.push(`- ${line(reason)}: ${ids.join(", ")}`);
