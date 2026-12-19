@@ -10,7 +10,7 @@ export const SIGNAL_DEFINITIONS = {
     "security-or-auth": "Touches authentication, permissions, secrets, untrusted input, or crypto",
     bug: "Fixes broken behavior, regression, crash, or flaky test",
     ui: "Changes visual rendering, layout, interactive browser/desktop UX, or styling",
-    "wide-refactor": "Renames, retypes, or migrates a shared symbol across 15+ call sites",
+    "wide-refactor": "Renames, retypes, or migrates a shared symbol across many call sites",
     "external-api": "Depends on third-party SDKs, cloud services, or external specs/docs",
     "prototype-spike": "High cross-layer integration uncertainty best proven in a throwaway spike first",
 };

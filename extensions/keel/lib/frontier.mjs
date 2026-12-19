@@ -198,7 +198,8 @@ export function computeFrontier(ws, observations = {}) {
             continue;
         }
         let reason = base.blockedReason;
-        if (record.state !== "planned" || (!slice.files?.length && !slice.ownedGlobs?.length)) reason = "unknown";
+        if (ws.strategy?.planningOnly || ws.strategy?.profile === "explore") reason = "planning_only";
+        else if (record.state !== "planned" || (!slice.files?.length && !slice.ownedGlobs?.length)) reason = "unknown";
         else if (base.retargetRequired) reason = "stale";
         else if (!reason && available <= 0) reason = "capacity";
         else if (!reason && (resources(slice).some(name => busy.has(name)) || overlapsReservedFiles(slice, owners))) {

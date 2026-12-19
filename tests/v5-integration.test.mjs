@@ -71,15 +71,16 @@ test("local proof survives unrelated work but never unlocks a PR or hides source
     assert.equal(keel("frontier").localCompleted.length, 0);
 });
 
-test("same-hypothesis retries stop before the two-round ceiling, including across CLI restarts", async t => {
+test("repeated hypotheses stop but fresh retries continue across CLI restarts", async t => {
     const { worker, tool, keel } = localWorker(t);
     const first = { sliceId, attemptId, expectedRevision: worker.revision, hypothesis: "Zero treated as missing" };
     const one = keel("record_retry", first);
     const repeat = { ...first, expectedRevision: one.revision };
     await assert.rejects(tool("record_retry", repeat), /progress|repeat|evidence|hypothesis/i);
     const two = keel("record_retry", { ...repeat, hypothesis: "The input parser coerces empty strings" });
-    await assert.rejects(tool("record_retry", {
+    const three = await tool("record_retry", {
         ...first, expectedRevision: two.revision, hypothesis: "The output rounds quantities",
-    }), /limit|budget|ceiling|maximum|exhaust/i);
-    assert.equal(keel("json").sliceRecords[sliceId].revision, two.revision);
+    });
+    assert.equal(JSON.parse(three).retries.length, 3);
+    assert.equal(keel("json").sliceRecords[sliceId].revision, two.revision + 1);
 });

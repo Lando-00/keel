@@ -2,6 +2,7 @@ import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { assertValidGitRef, canonicalComparePath, isValidGitOid, runCommand } from "./command.mjs";
 import { resolveRepoTopology } from "./topology.mjs";
+import { holdsReservation } from "./state-machine.mjs";
 
 function git(cwd, ...args) {
     return runCommand("git", ["--no-optional-locks", "--no-lazy-fetch", ...args], { cwd });
@@ -26,11 +27,17 @@ function physicalPath(path) {
 export function reservedCheckout(records, sliceId, path) {
     if (!path) return false;
     const key = canonicalComparePath(path);
-    return records.some(other => other.sliceId !== sliceId && !other.attempt?.releasedAt &&
+    return records.some(other => other.sliceId !== sliceId && holdsReservation(other) &&
         [other.worktreePath, other.attempt?.preflight?.worktreePath].some(item => canonicalComparePath(item) === key));
 }
 
-export async function inspectLaunch(topology, slice, ready, { launchMode, repoRoot, worktreePath, baseSha, targetBranch }) {
+export async function observeRemoteTip(cwd, target) {
+    const branch = assertValidGitRef(target);
+    const remote = await git(cwd, "ls-remote", "--exit-code", "origin", `refs/heads/${branch}`);
+    return { branch, sha: remote.ok ? remote.stdout.split(/\s/)[0] : null };
+}
+
+export async function inspectLaunch(topology, slice, ready, { launchMode, repoRoot, worktreePath, baseSha, targetBranch, remote }) {
     const branch = assertValidGitRef(ready.suggestedBaseBranch);
     const pinnedSha = ready.baseSha;
     const root = topology.mainRepoRoot;
@@ -63,11 +70,8 @@ export async function inspectLaunch(topology, slice, ready, { launchMode, repoRo
         }
     }
     const ref = `refs/heads/${branch}`;
-    const [tree, remote] = await Promise.all([
-        git(root, "ls-tree", "-z", pinnedSha),
-        mode === "remote" ? git(root, "ls-remote", "--exit-code", "origin", ref) : null,
-    ]);
-    const remoteTip = remote ? (remote.ok ? remote.stdout.split(/\s/)[0] : null)
+    const tree = await git(root, "ls-tree", "-z", pinnedSha);
+    const remoteTip = mode === "remote" ? (remote?.branch === branch ? remote.sha : null)
         : await tip(root, `refs/remotes/origin/${branch}`);
     if (mode === "remote" && remoteTip !== pinnedSha) {
         problems.push("remote cannot materialize pin; use launchMode local or supply a published baseline");
@@ -90,7 +94,7 @@ export async function inspectLaunch(topology, slice, ready, { launchMode, repoRo
     if (localTip !== pinnedSha) problems.push("local branch no longer matches pin");
     return {
         repoRoot: root, worktreePath: worktreePath ?? null, launchMode: mode, branch, localTip, remoteTip,
-        remoteSource: remote ? "origin" : "remote-tracking", pinnedSha, required, missing, problems,
+        remoteSource: mode === "remote" ? "origin" : "remote-tracking", pinnedSha, required, missing, problems,
         requireCheckout: strict,
     };
 }

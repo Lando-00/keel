@@ -1,7 +1,7 @@
 export const PLUGINS = {
     keel: {
         id: "keel",
-        label: "Keel v0.5",
+        label: "Keel v0.6",
         subtitle: "Start with /keel-help. Choose a workflow, check companions and resume saved work.",
         badge: "KEEL",
         tone: "teal",
@@ -39,16 +39,16 @@ export const PLUGINS = {
 export const SCENARIOS = {
     all: {
         id: "all",
-        label: "Full v0.5 Deterministic Flow",
+        label: "Full v0.6 Deterministic Flow",
         summary:
-            "Complete v0.5.0 workflow across GitHub & Azure DevOps: capability profiles, glob-aware fences, atomic claims (cap 2), non-mutating reconcile, SHA-bound verdicts & configured-base PR stacks.",
+            "Complete v0.6.0 workflow across GitHub & Azure DevOps: capability profiles, glob-aware fences, atomic claims (adaptive), non-mutating reconcile, SHA-bound verdicts & configured-base PR stacks.",
         steps: [],
     },
     "auto-tickets": {
         id: "auto-tickets",
         label: "1. Standard -> Atomic Claim & Verify",
         summary:
-            "Default v0.5 flow (profile: standard, learn: false): auto-grill -> taste gate -> disjoint glob fences incl. tests -> atomic claim (cap 2, exclusiveResources[], acquired: true) -> App/CLI worker -> reconcile -> fence+SHA audit -> PR stack.",
+            "Default v0.6 flow (profile: standard, learn: false): auto-grill -> taste gate -> disjoint glob fences incl. tests -> atomic claim (adaptive, exclusiveResources[], acquired: true) -> App/CLI worker -> reconcile -> fence+SHA audit -> PR stack.",
         steps: [
             "keel-entry",
             "grill-docs-auto",
@@ -151,7 +151,7 @@ export const NODES = [
         title: "Start here: /keel-setup",
         short: "See optional plugins and set defaults for future workstreams",
         whatItDoes:
-            "Check which companions are installed before choosing any changes. Keep Keel alone or approve the ones you want. Example: /keel-setup defaults standard 2 off.",
+            "Check which companions are installed before choosing any changes. Keep Keel alone or approve the ones you want. Example: /keel-setup defaults standard adaptive off.",
         whenToUse: "Once per repo on a home or work machine.",
         whenToSkip: "Already configured repos.",
         artifacts: ["Companion report", "Optional personal defaults"],
@@ -166,14 +166,14 @@ export const NODES = [
         invocation: "User + Model skill (`/keel`)",
         command: "/keel AB#1234   |   /keel #142   |   /keel-workstream status",
         title: "/keel — Deterministic Orchestrator",
-        short: "Opens workstream on configured baseBranch with profile & cap-2 policy",
+        short: "Opens workstream on configured baseBranch with profile & adaptive policy",
         whatItDoes:
             "Opens or resumes a durable workstream in `<git-common-dir>/keel/`, records the configured `baseBranch`, fetches GitHub Issue or ADO Work Item metadata, and drives policy-checked planning, atomic claims, non-mutating reconciliation, and verified delivery.",
         whenToUse: "Default entry point for any feature, refactor, spike, exploration, or regression fix.",
         whenToSkip: "Trivial 1-line typo edits.",
         artifacts: ["<git-common-dir>/keel/workstreams/<slug>/workstream.json & BRIEF.md"],
         gotchas:
-            "Defaults to `profile: 'standard'`, `learn: false`, and `maxConcurrentWorkers: 2`. Supports `AB#1234` and ADO work-item URLs natively.",
+            "Defaults to `profile: 'standard'`, `learn: false`, and adaptive parallelism. Supports `AB#1234` and ADO work-item URLs natively.",
     },
     {
         id: "wayfinder-triage",
@@ -217,7 +217,7 @@ export const NODES = [
         invocation: "Single consolidated `ask_user` round",
         command: "grilling  +  domain-modeling  (final taste-only pass)",
         title: "Human Taste Gate (End of Grill)",
-        short: "Surfaces ONLY the 1-4 genuine product/UX/taste calls with defaults",
+        short: "Surfaces ONLY genuine product/UX/taste calls with defaults",
         whatItDoes:
             "Presents only the questions no codebase trace or benchmark can answer (UX behavior, scope cutoffs, domain naming) with the frontier panel's recommended defaults so you confirm in seconds.",
         whenToUse: "Right after `/keel-grill auto` finishes autonomous technical resolution.",
@@ -266,11 +266,11 @@ export const NODES = [
         row: 1.55,
         plugin: "mattpocock",
         invocation: "Keel DAG (`set_strategy`) + optional `/to-spec` / `/to-tickets`",
-        command: "keel_workstream(set_strategy, slices, maxConcurrentWorkers: 2, profile, learn)",
+        command: "keel_workstream(set_strategy, slices, profile, learn)",
         title: "Glob-Aware Fences, DAG & Resources",
         short: "Disjoint files+ownedGlobs (incl. tests), code dependsOn & exclusiveResources[]",
         whatItDoes:
-            "Locks the acyclic code-dependency DAG in `keel_workstream`. Unions literal `files` and `ownedGlobs` including test paths (no test exemption), runs pairwise glob intersection to reject overlapping parallel fences (e.g. `src/**` vs `src/*.js`, Windows separator aliases, shared tests), and records `exclusiveResources[]` plus `maxConcurrentWorkers` (default `2`).",
+            "Locks the acyclic code-dependency DAG in `keel_workstream`. Unions literal `files` and `ownedGlobs` including test paths (no test exemption), runs pairwise glob intersection to reject overlapping parallel fences (e.g. `src/**` vs `src/*.js`, Windows separator aliases, shared tests), and records `exclusiveResources[]` plus optional `maxConcurrentWorkers`.",
         whenToUse: "Every production build before claiming workers.",
         whenToSkip: "Read-only `explore` runs that stop at recorded findings.",
         artifacts: ["Validated slice DAG + explicit file fences + `exclusiveResources[]` + `frontier`"],
@@ -302,7 +302,7 @@ export const NODES = [
         invocation: "Strategy 1",
         command: "strategy: 'single-surgical'",
         title: "1. Single Surgical PR",
-        short: "1 claimed worker off configured baseBranch -> 1 tight PR (<=300 LOC)",
+        short: "1 claimed worker off configured baseBranch -> 1 tight PR",
         whatItDoes:
             "Claims one worker off the workstream's configured `baseBranch` (App child session or CLI `/keel-wt` + `task`), proves the exit predicate inside its explicit fence, and opens one cohesive PR.",
         whenToUse: "Bug fixes (`profile: 'quick'`) and small focused features.",
@@ -353,9 +353,9 @@ export const NODES = [
         title: "5 & 6. Parallel & Expand-Migrate",
         short: "Disjoint parallel batches capped by maxConcurrentWorkers & exclusiveResources[]",
         whatItDoes:
-            "Runs disjoint parallel slices off configured `baseBranch` under `maxConcurrentWorkers` (default `2`) and `exclusiveResources[]` exclusions, then gates contract or joint-QA joins on confirmed all-merged `landedSha` ancestry.",
+            "Runs disjoint parallel slices off configured `baseBranch` under optional `maxConcurrentWorkers` and `exclusiveResources[]` exclusions, then gates contract or joint-QA joins on confirmed all-merged `landedSha` ancestry.",
         whenToUse: "Repo-wide migrations (`expand-migrate-contract`) or independently tested subsystem modules (`parallel-integration`).",
-        whenToSkip: "Localized 2-3 file changes.",
+        whenToSkip: "One cohesive change.",
         artifacts: ["Disjoint parallel workers + confirmed all-merged join before contract/QA"],
         gotchas: "Delete legacy shims only in the final Contract slice after all migrate parents are confirmed merged.",
     },
@@ -417,9 +417,9 @@ export const NODES = [
         invocation: "`keel_workstream(action: 'claim' | 'release')` under `workstream.lock`",
         command: "claim(sliceId, attemptId, expectedRevision)  ->  acquired: true | false",
         title: "Atomic Claim, Slots & Resources",
-        short: "Cap default 2 + exclusiveResources[]; ONLY acquired: true authorizes spawn",
+        short: "Adaptive worker count + exclusiveResources[]; ONLY acquired: true authorizes spawn",
         whatItDoes:
-            "Serializes reservations under `<git-common-dir>/keel/.../workstream.lock` with optimistic `expectedRevision` and `attemptId`. Recomputes frontier under lock, enforces `maxConcurrentWorkers` (default `2`) and `exclusiveResources[]` (skipping busy candidates without starving disjoint ones), and pins the live target SHA.",
+            "Serializes reservations under `<git-common-dir>/keel/.../workstream.lock` with optimistic `expectedRevision` and `attemptId`. Recomputes frontier under lock, enforces optional `maxConcurrentWorkers` and `exclusiveResources[]` (skipping busy candidates without starving disjoint ones), and pins the live target SHA.",
         whenToUse: "Mandatory gate before spawning every production worker; `release` only after confirmed worker stop.",
         whenToSkip: "Never skip for production slices.",
         artifacts: ["Committed `revision + 1` slice record with `attempt { id, baseBranch, baseSha, claimedAt }`"],
@@ -466,17 +466,17 @@ export const NODES = [
         col: 5,
         row: 2.15,
         plugin: "keel",
-        invocation: "Non-mutating `/keel-workstream reconcile` (default `apply: false`)",
-        command: "/keel-workstream reconcile [slug]  |  /keel-resume [slug]",
-        title: "Non-Mutating /keel-workstream reconcile",
-        short: "Read-only Git + PR/session check before retry, release, or guarded apply",
+        invocation: "Resume manually or request an App wake",
+        command: "/keel-resume [slug]  |  /keel-workstream audit [slug]",
+        title: "Resume without chat history",
+        short: "Recover existing workers, continue independent work and audit completion",
         whatItDoes:
-            "Observes local Git refs, worktrees, dirty status, and optional coordinator PR/session facts without fetching, checking out, spawning, resetting, or writing JSON (`apply: false` default). Produces deterministic findings for claim-without-session, missing/detached/dirty trees, SHA drift, idle-without-PR, and orphan candidates.",
+            "Rebuild RESUME.md from decisions and live evidence. Match a worker before reattaching it. An uncertain launch keeps its reservation. Park blocked work with an owner and a restart condition. Only a fresh claim can start a worker.",
         whenToUse: "After any uncertain spawn, coordinator restart, or ref movement — always before retrying or releasing.",
         whenToSkip: "Normal green single-pass runs with no drift or interruption.",
-        artifacts: ["Deterministic `{ workstream, findings[] }` report with `nextAction` per slice"],
+        artifacts: ["Generated RESUME.md", "Completion audit", "Optional App wake"],
         gotchas:
-            "Absent App/forge evidence is `unknown`, never proof of inactivity or merge. Explicit `apply: true` only runs guarded updates for unique attempt matches and demotions.",
+            "No ready work does not mean done. If only a human can unblock the work, notify once and pause the owned schedule. Never merge automatically.",
     },
     {
         id: "tdd-pstack",
@@ -493,7 +493,7 @@ export const NODES = [
         whenToSkip: "For explicit no-push work, use `complete_local` with passing checks, review and a receipt. Scoped drift invalidates local proof. It never unlocks Git dependencies.",
         artifacts: ["Independent `implementation` / `pr` / `verification` axes + SHA-bound `checks`"],
         gotchas:
-            "Start with a focused reproduction and smoke check. Keep required checks. Allow at most two retries per slice with new evidence or a different hypothesis. An open PR is not a verdict.",
+            "Start with a focused reproduction and smoke check. Keep required checks. Retry only with new evidence or a different hypothesis. An open PR is not a verdict.",
     },
 
     {
@@ -572,7 +572,7 @@ export const PIPELINE_EDGES = [
     { from: "keel-entry", to: "grill-docs-auto", label: "feature / explore" },
     { from: "keel-entry", to: "diagnose-bug", label: "quick bug" },
 
-    { from: "grill-docs-auto", to: "taste-gate", label: "1-4 taste Qs" },
+    { from: "grill-docs-auto", to: "taste-gate", label: "taste choices" },
     { from: "taste-gate", to: "skill-advisor-spec", label: "aligned" },
     { from: "taste-gate", to: "architect-arena", label: "if complex" },
     { from: "skill-advisor-spec", to: "spec-tickets-out", label: "profile & policy" },
@@ -590,7 +590,7 @@ export const PIPELINE_EDGES = [
 
     { from: "strat-single", to: "atomic-claim", label: "claim slot" },
     { from: "strat-tracer", to: "atomic-claim", label: "verified / joined" },
-    { from: "strat-emc", to: "atomic-claim", label: "cap 2 + res" },
+    { from: "strat-emc", to: "atomic-claim", label: "adaptive + res" },
     { from: "strat-spike-carve", to: "spike-build", label: "spike worker" },
     { from: "spike-build", to: "carve-skill", label: "harvest SHA" },
     { from: "carve-skill", to: "atomic-claim", label: "claim slices" },
@@ -645,7 +645,7 @@ export const CARVE_DEEP_DIVE_STEPS = [
         phase: "Atomic Claim -> Per-Slice Workers",
         cmd: "claim(sliceId, attemptId, expectedRevision)  ->  acquired: true  ->  App/CLI worker",
         detail:
-            "Claims each ready slice under `workstream.lock` (single published verified parent or confirmed all-merged join, cap 2, `exclusiveResources[]`), then runs TDD, committed diff fence audit, carve slice audit, and 2-axis `code-review`.",
+            "Claims each ready slice under `workstream.lock` (single published verified parent or confirmed all-merged join, adaptive, `exclusiveResources[]`), then runs TDD, committed diff fence audit, carve slice audit, and 2-axis `code-review`.",
     },
     {
         step: 6,
@@ -663,7 +663,7 @@ export const STRATEGY_CARDS = [
         nodeId: "strat-single",
         name: "1. single-surgical",
         prs: "1 Claimed Worker -> 1 PR",
-        trigger: "<= 1 module seam, <= ~300 logic LOC, zero cross-layer fog",
+        trigger: "One clear outcome",
         topology: "<baseBranch> -> feat/<slug>",
         bestFor: "Bug fixes (`profile: 'quick'`), focused enhancements, localized refactors",
     },
@@ -671,7 +671,7 @@ export const STRATEGY_CARDS = [
         id: "spike-then-carve",
         nodeId: "strat-spike-carve",
         name: "2. spike-then-carve",
-        prs: "1 Spike -> 2-5 Claimed Slices",
+        prs: "Spike -> reviewable slices",
         trigger: "Cross-layer uncertainty (DB + API + UI + auth/perf) where upfront slicing guesses wrong",
         topology: "<baseBranch> -> spike/<slug> (unmerged) -> /keel-carve -> S1 -> S2 -> S3",
         bestFor: "Hard integrations, novel UX/state flows, risky architectural bets",
@@ -689,7 +689,7 @@ export const STRATEGY_CARDS = [
         id: "tracer-slices",
         nodeId: "strat-tracer",
         name: "4. tracer-slices",
-        prs: "2-5 Workers (Verified Stack or Join)",
+        prs: "Verified stack or join",
         trigger: "Clear domain model, separable vertical user-visible increments",
         topology: "1 published verified parent stacks; 2+ parents wait for all-merged <baseBranch>",
         bestFor: "Multi-part product features with settled requirements",
@@ -698,7 +698,7 @@ export const STRATEGY_CARDS = [
         id: "expand-migrate-contract",
         nodeId: "strat-emc",
         name: "5. expand-migrate-contract",
-        prs: "1 Expand -> N Parallel (Cap 2) -> 1 Contract",
+        prs: "1 Expand -> Parallel migrations -> 1 Contract",
         trigger: "Breaking rename, type change, or schema migration across dozens of call sites",
         topology: "01-expand (merged) -> [02a..02k disjoint fences] -> all-merged join -> 03-contract",
         bestFor: "Zero-downtime, always-green repo-wide refactors",
@@ -709,7 +709,7 @@ export const STRATEGY_CARDS = [
         name: "6. parallel-integration",
         prs: "N Disjoint Workers -> All-Merged Join",
         trigger: "Independent subsystem modules unlocked by 1 shared contract needing joint QA before ship",
-        topology: "<baseBranch> <- [worker-a, worker-b, worker-c] (cap 2, resources[]) -> confirmed join",
+        topology: "<baseBranch> <- [worker-a, worker-b, worker-c] (adaptive, resources[]) -> confirmed join",
         bestFor: "Large specs with independent subsystem modules and strict file fences",
     },
 ];

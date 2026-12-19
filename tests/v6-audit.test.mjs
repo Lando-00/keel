@@ -40,6 +40,9 @@ test("fresh open PR or confirmed landing completes, but neither a cached verdict
     Object.assign(input.workstream.sliceRecords.a, { pr: "merged", landedSha: headSha });
     input.observations.slices.a.landingConfirmed = true;
     assert.equal(audit(input).status, "complete");
+    input.workstream.sliceRecords.a.checks.testsPassed = false;
+    assert.notEqual(audit(input).status, "complete");
+    input.workstream.sliceRecords.a.checks.testsPassed = true;
     input.observations.slices.a.landingConfirmed = false;
     assert.notEqual(audit(input).status, "complete");
 });

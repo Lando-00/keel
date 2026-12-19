@@ -4,7 +4,7 @@ description: "Plan, claim, reconcile, and verify work across GitHub and Azure De
 user-invocable: true
 metadata:
   author: Lando-00
-  version: 0.5.0
+  version: 0.6.0
 ---
 
 # Keel
@@ -16,9 +16,9 @@ Use Keel for substantial features and long-running work, not routine edits. Offe
 ## Stage 1: Intake
 
 1. Open or resume the workstream with `keel_workstream` (`open` or `status`). Honor a supplied slug throughout. On `/keel-resume`, reconcile first and continue the recorded stage rather than reopening or replanning.
-2. State the user's goal, the root problem, and the expected blast radius in three sentences.
+2. State the outcome and relevant risks briefly. Skip repeated introductions on resume.
 3. Route by starting state:
-   - **Resume**: Run `/keel-workstream reconcile` before restarting any work. Follow the reported actions in [the execution guide](references/execute-and-ship.md).
+   - **Resume or wake**: Run `resume` for the explicit project and slug. Follow [the execution guide](references/execute-and-ship.md). Never infer completion from the queue or chat.
    - **Explore**: Record findings and supporting evidence. Stop before production dispatch.
    - **Bug or regression** -> ensure repo tracker docs exist (`keel_workstream` `init_tracker_docs`), use `diagnosing-bugs` if available or reproduce directly, then jump to Stage 3 (`single-surgical`).
    - **Feature, design, or refactor** -> continue to Stage 2.
@@ -36,7 +36,7 @@ Invoke the `grill-docs` skill (`auto` mode by default; `interactive` mode only w
 1. Call `keel_advise_skills` with the requested profile and available host tools. Use `quick` for small regressions, `standard` by default, or `full` for extended risk review. `learn` adds teaching to standard delivery. Users can also request teaching with any profile. Run only relevant, available skills.
 2. Select the PR strategy and count using [`references/pr-strategies.md`](references/pr-strategies.md).
 3. Lock the policy and slice graph with `set_strategy`. Separate required existing inputs from new outputs. Declare a new project only for intentional greenfield work. Record explicit no-push requests on the affected slices. Declare source and test ownership, exclusive resources and a checkable exit command. Parallel file fences must not overlap. Reserve dependencies for code prerequisites.
-4. Separate required inputs from new outputs. Record explicit no-push requests. Give each slice one evidence owner, an outcome, invariants, scope, exit checks, a stop condition and a reporting policy. Suggest methods rather than prescribing them.
+4. Give each slice one evidence owner, an outcome, invariants, scope, exit checks and a stop condition. Suggest methods rather than prescribing them. Choose parallelism according to dependencies, available resources and complexity. Leave numeric ceilings unset unless explicitly requested. Preserve user restrictions. Schedule only on request.
 
 **Done when:** `keel_workstream` holds a locked strategy and an acyclic, file-fenced slice graph (or explicit spike hypotheses for `spike-then-carve`).
 
@@ -44,4 +44,4 @@ Invoke the `grill-docs` skill (`auto` mode by default; `interactive` mode only w
 
 Follow [the execution guide](references/execute-and-ship.md). Reconcile before resuming. Make an atomic `claim` before launching each worker. Spawn only on `acquired: true`. If requested (`/keel-teach` or Learn opt-in), open or reuse one interactive Learn child from an App orchestrator, or teach inline on CLI, child, or standalone chats.
 
-**Done when:** Each no-push slice has current local completion. Every published slice has an open PR verified at its current target, base SHA and head SHA, or a confirmed merge. Learn is optional. Exploration ends with recorded findings.
+**Done when:** `audit` reports `complete` on current evidence. No-push work needs current local proof. Published work needs verified open PRs or confirmed merges. Never merge automatically. Learn is optional. Exploration requires recorded findings.

@@ -21,7 +21,20 @@ Type `/keel-help` for examples. Pick the command that matches your next step.
 | Inspect isolated checkouts | `/keel-wt list` |
 | Split a prototype | `/keel-carve spike/search` then `/keel-carve-status` |
 
-`/keel-resume` checks the named workstream without switching the active selection and sends the recovery report to chat. To inspect without continuing, use `/keel-workstream reconcile saved-searches`.
+`/keel-resume saved-searches` checks the named workstream without changing the active selection. You can start in a new chat. Keel generates `RESUME.md` beside `BRIEF.md` in the common Git directory's `keel/workstreams/<slug>` folder. The JSON records are authoritative. Editing the brief does not grant permissions or change the plan.
+
+## Unattended work
+
+Try `/keel Build saved searches. Continue unattended, open PRs for review and wake when useful.` Keel does not merge automatically. Say **local only, no push** to keep work on disk. To inspect without continuing, use `/keel-workstream audit saved-searches`. A waiting or parked task is not a successful result.
+
+The App coordinator uses session automations only when requested and available. It checks the bound project, workstream and schedule before acting. If only a human can unblock work, it notifies once and pauses its own schedule. Answer the question and explicitly resume. Copilot controls scheduling and reminders. The CLI does not install a background service.
+
+```powershell
+node scripts/keel-cli.mjs workitem resume saved-searches
+node scripts/keel-cli.mjs workitem audit saved-searches
+```
+
+`resume` returns safe next actions and regenerates the brief. It does not start a worker. `audit` only reads. After checking worker identities, the coordinator can apply unique matches with fresh revisions. Preserve an uncertain worker's files, resources and slot. Use `park` with a reason, owner and observable condition. `unpark` requires matching evidence, not elapsed time. Independent work may continue.
 
 ## Optional companions and host tools
 
@@ -54,7 +67,7 @@ copilot plugin install porthole@porthole-marketplace
 
 After installing Keel, start a new session. `/keel-setup --print` shows a local report without a model turn. `/keel-setup` starts a guided conversation. Review the proposed commands and choose which companions to install, or keep Keel alone. Discovery never installs anything.
 
-`/keel-setup defaults standard 2 off` saves a profile, worker cap and Learn choice under `COPILOT_HOME/keel/defaults.json` (normally `~/.copilot/keel/defaults.json`). Use `on` for teaching. The `learn` profile requires `on`. Existing workstreams keep their settings. Use Copilot's model picker or pstack's own setup for model choices.
+`/keel-setup defaults standard adaptive off` saves a profile, adaptive parallelism and Learn choice under `COPILOT_HOME/keel/defaults.json` (normally `~/.copilot/keel/defaults.json`). Replace `adaptive` with a number to set an explicit worker limit for new runs. Use `on` for teaching. The `learn` profile requires `on`.
 
 The advisor checks local plugin and skill inventory on demand. A missing companion is not a reason to drop a required check. Confirm suggestions against skills available in the current session. User-only commands such as `/mattpocock-skills:teach` remain manual.
 
@@ -72,7 +85,7 @@ The advisor checks local plugin and skill inventory on demand. A missing compani
 | **`/keel:grill-docs [auto] <goal>`** | `/keel-grill` selects Keel's interview. Add `auto` to investigate technical questions, update the glossary and record decisions before surfacing product choices. |
 | **`/keel <issue \| AB#id \| goal>`** | Plan slices, reserve isolated workers, and verify each PR on GitHub or Azure DevOps. |
 | **`/keel:teach-me [topic]`** | The skill behind `/keel-teach`. Ask about the code or discuss an alternative without changing the build. Canvas and Porthole are optional. |
-| **`/keel:carve <pr \| branch>`** | Splits a **Big Prototype / Spike PR or branch** (GitHub or ADO) into 2–5 clean PRs with a 100%-accounted hunk ledger (`slice`, `rewrite`, `drop`), per-slice Autopilot child sessions, and a `stack-top` drift audit. |
+| **`/keel:carve <pr \| branch>`** | Splits a **Big Prototype / Spike PR or branch** (GitHub or ADO) into reviewable PRs with a 100%-accounted hunk ledger (`slice`, `rewrite`, `drop`), per-slice Autopilot child sessions, and a `stack-top` drift audit. |
 
 ### Slash Commands (Copilot App + Copilot CLI)
 
@@ -89,7 +102,7 @@ The advisor checks local plugin and skill inventory on demand. A missing compani
 
 Choose `quick` for a focused regression, `standard` for normal planning and review, or `full` for extended risk checks. `explore` stops at recorded findings. `learn` adds teaching to standard delivery. Set `learn: true` to add teaching to another profile. The host determines how workers run: App worktree sessions, CLI task workers in sibling worktrees, or manual packets.
 
-Set `maxConcurrentWorkers` (default 2) and each slice's `exclusiveResources` with `keel_workstream` action `set_strategy`. Parallel slices need disjoint explicit file fences including tests. A single unmerged parent must be published and freshly verified. A join waits for every landing commit on the refreshed base.
+By default the coordinator chooses useful parallelism, not every eligible task. Pre-v0.6 saved numeric defaults and slice retry limits are ignored on read. Reaffirm limits explicitly with `set_strategy` using `maxConcurrentWorkers` or a slice's `maxFixRounds`. Set `adaptive: true` to clear numeric ceilings. Keep `exclusiveResources` and disjoint file ownership including tests. A single unmerged parent must be published and freshly verified. A join waits for every landing commit on the refreshed base.
 
 The CLI and tool share a dispatcher. These commands print the same read-only JSON report:
 
@@ -104,9 +117,9 @@ Pass structured fields with `--json`. To apply reviewed session attachments or v
 
 Attach the session with `update_slice` and the latest revision. Record the attempt's delivery key and confirmed, failed or uncertain status. A missing response is not a failed launch. Copilot owns the transport and its reminders. Keel cannot guarantee delivery or suppress host notifications. Use `reconcile` before retrying and inspect any version mismatch. Pass `loadedSkillVersion` from the loaded skill when known.
 
-Use `amend_ownership` with exact `files` and a reason before editing an additional path. The limit is three uncontested paths per slice, within the allowed scope. Keel audits the committed diff, including both paths of a rename. Changing the target, base or head requires fresh checks.
+Use `amend_ownership` with exact `files` and a reason before editing additional paths. Uncontested paths within scope have no count limit. Only the coordinator may justify widening scope within the goal. Conflicts and protected paths still block. Changing the target, base or head requires fresh checks.
 
-Assign one evidence owner per slice. Give the worker an outcome, constraints and exit checks. Reuse current results and wait for one handoff unless a blocker, decision or invalidation needs attention. Use `record_retry` with a new `evidenceDigest` or a different `hypothesis` before each retry. Keel compares text, not meaning, and caps recorded retries at two across restarts.
+Assign one evidence owner per slice. Reuse current results and wait for one handoff unless a blocker, decision or invalidation needs attention. Use `record_retry` with a new `evidenceDigest` or a different `hypothesis` before each retry. Keel checks for repeated text across restarts. The worker must judge whether a new idea represents genuine progress.
 
 For explicit no-push work, set `noPush: true` on the slice and use a local worker. Remote claims cannot provide a local receipt. Use `complete_local` with the current attempt and revision, passing tests, a clean review, an outcome and a retained checkout-relative evidence file. Keel checks the pinned base, required inputs and fenced files, including untracked files. Changes to those inputs or the evidence file make local completion stale. Unrelated edits remain visible without reopening work. Local completion never unlocks Git dependencies.
 
@@ -114,7 +127,7 @@ Published delivery requires a currently verified open PR or confirmed merge for 
 
 ### Built-In Interactive Canvases (Copilot App)
 
-- **`skill-flow-atlas`** shows the v0.5.0 workflow, including claims, recovery, join rules and verification. Step through standard delivery, a spike with optional Learn, a regression or Azure DevOps recovery.
+- **`skill-flow-atlas`** shows the v0.6.0 workflow, including claims, recovery, join rules and verification. Step through standard delivery, a spike with optional Learn, a regression or Azure DevOps recovery.
 - **`keel-learn`** shows architecture diagrams, `GLOSSARY.md` concept cards and recall questions when requested.
 
 ---

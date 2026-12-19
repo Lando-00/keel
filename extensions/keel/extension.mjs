@@ -31,7 +31,7 @@ async function handleWorkitemCommand(session, ctx) {
             await session.log(await dispatchWorkstreamTool({ action: "list" }));
             return;
         }
-        if (sub === "frontier" || sub === "reconcile") {
+        if (["frontier", "reconcile", "audit", "resume"].includes(sub)) {
             await session.log(
                 await dispatchWorkstreamTool({ action: sub, slug: tail || undefined, format: "text" }),
             );

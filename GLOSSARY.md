@@ -43,6 +43,12 @@ _Avoid_: Pull request status.
 **Reconciliation**:
 Comparison of the recorded **Workstream** with observable work to determine what can safely resume.
 
+**Parked slice**:
+Work set aside with a reason, an owner and a condition for continuing. Parking does not prove that a worker stopped.
+
+**Completion audit**:
+A check of the entire agreed outcome against current evidence. A queue with no eligible work can still be waiting.
+
 **Workflow profile**:
 The requested depth and purpose of a **Workstream**, independent of the tools available to the coordinator.
 

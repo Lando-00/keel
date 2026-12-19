@@ -195,7 +195,7 @@ Issues, specs, and pull requests for this repository live in **Azure DevOps** (B
 
 ## Hybrid Local Slices Option
 
-When breaking one ADO User Story / Bug into 2-5 rapid agent implementation slices without cluttering the team sprint board, keep the parent work item in ADO (\`AB#<id>\`) and write per-slice specs under \`.scratch/<slug>/issues/NN-<slice>.md\`.
+When breaking one ADO User Story / Bug into reviewable implementation slices without cluttering the team sprint board, keep the parent work item in ADO (\`AB#<id>\`) and write per-slice specs under \`.scratch/<slug>/issues/NN-<slice>.md\`.
 
 ## When a skill says "publish to the issue tracker"
 

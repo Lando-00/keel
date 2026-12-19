@@ -12,18 +12,22 @@ import {
 } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { dirname, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 import { adviseSkills, eligibleRecommendations } from "./advisor.mjs";
 import { assertValidGitRef, assertValidSlug, canonicalComparePath, isValidGitOid, runCommand } from "./command.mjs";
 import { auditFence, ownershipDelta, validateDispatchPolicy, validateParallelFileFencing } from "./fencing.mjs";
-import { assertScopedFiles, checkWorker, inspectLaunch, reservedCheckout } from "./preflight.mjs";
+import { assertScopedFiles, checkWorker, inspectLaunch, observeRemoteTip, reservedCheckout } from "./preflight.mjs";
 import { provenance } from "./provenance.mjs";
 import { detectForge, initTrackerAndDomainDocs, resolveExternalWorkItem } from "./forge.mjs";
 import { computeFrontier, resolveSliceBase, validateSliceGraph } from "./frontier.mjs";
+import { resolveRunPolicy } from "./run-policy.mjs";
+import { planResume, renderResume } from "./recovery-plan.mjs";
+import { auditCompletion } from "./completion.mjs";
 import { finishLocal, observeLocal, recordRetry } from "./local-delivery.mjs";
 import { evidencePacket } from "./evidence.mjs";
 import { observeGit, reconcile } from "./reconcile.mjs";
-import { normalizeRecord, recordDelivery, transition } from "./state-machine.mjs";
+import { holdsReservation, normalizeRecord, recordDelivery, transition } from "./state-machine.mjs";
 import { resolveRepoTopology } from "./topology.mjs";
 
 export const PR_STRATEGIES = [
@@ -47,21 +51,22 @@ function copilotHome() {
     return process.env.COPILOT_HOME || join(homedir(), ".copilot");
 }
 
-function validatedDefaults({ profile, maxConcurrentWorkers, learn }) {
+function validatedDefaults({ profile, maxConcurrentWorkers = null, learn }) {
     if (!WORKFLOW_PROFILES.includes(profile)) throw new Error(`Unknown workflow profile '${profile}'.`);
-    if (!Number.isSafeInteger(maxConcurrentWorkers) || maxConcurrentWorkers < 1) {
+    if (maxConcurrentWorkers !== null && (!Number.isSafeInteger(maxConcurrentWorkers) || maxConcurrentWorkers < 1)) {
         throw new Error("Worker cap must be a positive integer.");
     }
     if (typeof learn !== "boolean" || (profile === "learn" && !learn)) {
         throw new Error("Use on or off for Learn. The learn profile requires on.");
     }
-    return { profile, maxConcurrentWorkers, learn };
+    return { policyVersion: 1, profile, maxConcurrentWorkers, learn };
 }
 
 export function readDefaults() {
     const path = join(copilotHome(), "keel", "defaults.json");
-    if (!existsSync(path)) return { profile: "standard", maxConcurrentWorkers: 2, learn: false };
-    return validatedDefaults(JSON.parse(readFileSync(path, "utf8")));
+    if (!existsSync(path)) return validatedDefaults({ profile: "standard", learn: false });
+    const saved = JSON.parse(readFileSync(path, "utf8"));
+    return validatedDefaults({ ...saved, ...resolveRunPolicy(saved) });
 }
 
 export function saveDefaults(options) {
@@ -257,13 +262,19 @@ function loadMergedWorkstream(storeRoot, slug) {
     const carveInventory = readJsonOrNull(join(dir, "carve-inventory.json"));
     const strategy = core.strategy
         ? {
-              maxConcurrentWorkers: 2,
               profile: "standard",
               learn: false,
               ...core.strategy,
-              slices: effectiveSlices(core.strategy.slices ?? [], sliceRecords),
+              ...resolveRunPolicy(core.strategy),
+              slices: effectiveSlices(core.strategy.slices ?? [], sliceRecords).map(slice => ({
+                  ...slice,
+                  maxFixRounds: core.strategy.policyVersion === 1 ? slice.maxFixRounds ?? null : null,
+              })),
           }
         : null;
+    if (strategy?.publication === "local") {
+        for (const slice of strategy.slices) slice.noPush = true;
+    }
 
     return {
         ...core,
@@ -471,7 +482,7 @@ export async function mutateWorkstream({
                 throw new Error(`Workstream '${targetSlug}' does not exist.`);
             }
             const mergedSnapshot = loadMergedWorkstream(root, targetSlug);
-            await mutate(ws, dir, mergedSnapshot);
+            if (await mutate(ws, dir, mergedSnapshot) === false) return mergedSnapshot;
             ws.updatedAt = new Date().toISOString();
             atomicWriteJson(file, ws);
             return refreshBriefInLock(root, targetSlug, ws, "workstream");
@@ -570,6 +581,7 @@ export async function recordQuestion({
 export async function recordDecision({
     cwd = process.cwd(),
     slug,
+    decisionKey,
     topic,
     decision,
     rationale,
@@ -582,21 +594,23 @@ export async function recordDecision({
     if (!topic?.trim() || !decision?.trim() || !rationale?.trim()) {
         throw new Error("'topic', 'decision', and 'rationale' are required.");
     }
+    if (decisionKey !== undefined) assertValidSlug(decisionKey, "decision key");
     return mutateWorkstream({
         cwd,
         slug,
         mutate(ws) {
+            const fields = {
+                decisionKey, questionId, seam: seam?.trim(), topic: topic.trim(), decision: decision.trim(),
+                rationale: rationale.trim(), authority, adrPath: adrPath?.trim(), prototypeSnippet: prototypeSnippet?.trim(),
+            };
+            const matches = d => Object.entries(fields).every(([key, value]) => d[key] === value);
+            const prior = ws.decisions.find(d => decisionKey ? d.decisionKey === decisionKey : matches(d));
+            if (prior) {
+                if (!matches(prior)) throw new Error("Decision key already belongs to a different decision.");
+                return false;
+            }
             const id = nextId("D", ws.decisions);
-            ws.decisions.push({
-                id,
-                topic: topic.trim(),
-                decision: decision.trim(),
-                rationale: rationale.trim(),
-                authority,
-                adrPath: adrPath?.trim() || undefined,
-                prototypeSnippet: prototypeSnippet?.trim() || undefined,
-                decidedAt: new Date().toISOString(),
-            });
+            ws.decisions.push({ id, ...fields, decidedAt: new Date().toISOString() });
             if (seam?.trim() && !ws.agreedSeams.includes(seam.trim())) {
                 ws.agreedSeams.push(seam.trim());
             }
@@ -679,7 +693,7 @@ function sameMembers(left = [], right = []) {
 
 function sameFence(a, b) {
     return a.noPush === b.noPush && a.newProject === b.newProject &&
-        ["files", "ownedGlobs", "exclusiveResources", "requiredInputs", "amendmentGlobs"].every(key =>
+        ["files", "ownedGlobs", "exclusiveResources", "requiredInputs", "amendmentGlobs", "protectedGlobs"].every(key =>
             (a[key] === undefined) === (b[key] === undefined) && sameMembers(a[key], b[key]));
 }
 
@@ -740,6 +754,7 @@ function toFrontierObservations(ws, gitObs = {}, externalObservations = {}) {
     }
     return {
         baseSha: gitObs?.baseSha ?? null,
+        hostLimit: externalObservations?.hostLimit,
         slices: adaptedSlices,
     };
 }
@@ -808,6 +823,12 @@ export async function setPrStrategy({
     rationale,
     estimatedPrs,
     maxConcurrentWorkers,
+    adaptive = false,
+    publication,
+    scheduled,
+    planningOnly,
+    noPush,
+    autoMerge,
     profile,
     learn,
     spikeHypotheses,
@@ -829,11 +850,8 @@ export async function setPrStrategy({
     ) {
         throw new Error("Invalid 'estimatedPrs': expected a positive integer.");
     }
-    if (
-        maxConcurrentWorkers !== undefined &&
-        (!Number.isSafeInteger(maxConcurrentWorkers) || maxConcurrentWorkers < 1)
-    ) {
-        throw new Error("Invalid 'maxConcurrentWorkers': expected a positive integer.");
+    if (typeof adaptive !== "boolean" || (adaptive && maxConcurrentWorkers != null)) {
+        throw new Error("Choose adaptive scheduling or an explicit maxConcurrentWorkers, not both.");
     }
     if (profile !== undefined && !WORKFLOW_PROFILES.includes(profile)) {
         throw new Error(
@@ -856,6 +874,13 @@ export async function setPrStrategy({
         lockTimeoutMs,
         mutate(ws, _dir, mergedSnapshot) {
             const prevStrategy = ws.strategy || {};
+            const policy = resolveRunPolicy(prevStrategy, {
+                maxConcurrentWorkers: adaptive ? null : maxConcurrentWorkers,
+                publication, scheduled, planningOnly, noPush, autoMerge,
+            });
+            if (scheduled === false && ws.automation?.state === "active") {
+                throw new Error("Pause the workstream's own automation before disabling scheduled wakes.");
+            }
             const selectedStrategy = strategy !== undefined ? strategy : prevStrategy.selected;
             if (!PR_STRATEGIES.includes(selectedStrategy)) {
                 throw new Error(
@@ -880,7 +905,20 @@ export async function setPrStrategy({
             const prevSlices = mergedSnapshot.strategy?.slices ?? [];
             if (slices !== undefined) {
                 slices = effectiveSlices(slices, mergedSnapshot.sliceRecords);
-                for (const slice of slices) validateDispatchPolicy(slice);
+                for (const slice of slices) {
+                    validateDispatchPolicy(slice);
+                    if (slice.maxFixRounds != null && (!Number.isSafeInteger(slice.maxFixRounds) || slice.maxFixRounds < 1)) {
+                        throw new Error("Invalid maxFixRounds. Use a positive integer or omit for adaptive retries.");
+                    }
+                    const prior = prevSlices.find(s => s.sliceId === slice.sliceId);
+                    if (policy.publication === "local" ||
+                        (prior?.noPush && (slice.noPush !== false || mergedSnapshot.sliceRecords[slice.sliceId]))) {
+                        slice.noPush = true;
+                    }
+                    if (prior?.protectedGlobs?.length) {
+                        slice.protectedGlobs = [...new Set([...prior.protectedGlobs, ...(slice.protectedGlobs ?? [])])];
+                    }
+                }
                 validateSliceGraph(slices);
                 validateParallelFileFencing(slices);
             }
@@ -919,16 +957,13 @@ export async function setPrStrategy({
                                   s.recommendedSkills.length > 0
                                       ? eligibleRecommendations(s.recommendedSkills, inventory)
                                       : autoSkills,
-                              maxFixRounds:
-                                  Number.isInteger(s.maxFixRounds) && s.maxFixRounds > 0
-                                      ? s.maxFixRounds
-                                      : 2,
+                              maxFixRounds: adaptive ? null : s.maxFixRounds ?? null,
                               verificationCmds: Array.isArray(s.verificationCmds)
                                   ? [...s.verificationCmds]
                                   : [],
                           };
                       })
-                    : prevSlices;
+                    : adaptive ? prevSlices.map(s => ({ ...s, maxFixRounds: null })) : prevSlices;
 
             const prevSliceMap = new Map(prevSlices.map((s) => [s.sliceId, s]));
             const nextSliceMap = new Map(nextSlices.map((s) => [s.sliceId, s]));
@@ -937,10 +972,7 @@ export async function setPrStrategy({
             )) {
                 if (!rawRec || rawRec.malformed) continue;
                 const rec = normalizeRecord(rawRec);
-                const isActive = rec.attempt
-                    ? rec.attempt.releasedAt == null
-                    : rec.implementation === "in_progress";
-                if (!isActive) continue;
+                if (!holdsReservation(rec) && !rec.parked) continue;
                 const replacement = nextSliceMap.get(recordSliceId);
                 if (!replacement) {
                     throw new Error(
@@ -958,10 +990,6 @@ export async function setPrStrategy({
                 }
             }
 
-            const effectiveMaxWorkers =
-                maxConcurrentWorkers !== undefined
-                    ? maxConcurrentWorkers
-                    : prevStrategy.maxConcurrentWorkers ?? 2;
             const effectiveProfile =
                 profile !== undefined ? profile : prevStrategy.profile ?? "standard";
             const effectiveLearn = learn !== undefined ? learn : prevStrategy.learn ?? false;
@@ -981,7 +1009,8 @@ export async function setPrStrategy({
                 selected: selectedStrategy,
                 rationale: effectiveRationale,
                 estimatedPrs: effectiveEstimatedPrs,
-                maxConcurrentWorkers: effectiveMaxWorkers,
+                ...policy,
+                planningOnly: prevStrategy.planningOnly === true || planningOnly === true,
                 profile: effectiveProfile,
                 learn: effectiveLearn,
                 spikeHypotheses: effectiveHypotheses,
@@ -1083,7 +1112,18 @@ export async function recordWorkerEvidence({ cwd = process.cwd(), slug, sliceId,
         if (!ws) throw new Error(`Unknown workstream '${target}'.`);
         const { slice, record } = sliceRecord(ws, sliceId);
         let next;
-        if (action === "record_retry") {
+        if (action === "park" || action === "unpark") {
+            const { reason, owner, condition, expectedRevision, attemptId, conditionEvidence } = request;
+            if (action === "unpark" && record.parked?.condition.type === "dependency") {
+                const dependency = record.parked.condition.value;
+                const observed = await observeLiveGit(cwd, ws);
+                if (ws.sliceRecords[dependency]?.pr !== "merged" || !observed.slices[dependency]?.landingConfirmed) {
+                    throw new Error("The parked dependency has no confirmed landing.");
+                }
+            }
+            next = transition(record, { type: action, expectedRevision, attemptId, reason, owner, condition },
+                { conditionEvidence });
+        } else if (action === "record_retry") {
             next = recordRetry(slice, record, request);
         } else if (action === "complete_local") {
             const live = await observeGit({ cwd, ws });
@@ -1094,6 +1134,14 @@ export async function recordWorkerEvidence({ cwd = process.cwd(), slug, sliceId,
         }
         return commitSlice(root, target, { ...next, updatedAt: new Date().toISOString() });
     });
+}
+
+function recoverySnapshot(ws, gitObs, external, adapter, loadedSkillVersion) {
+    const observations = toFrontierObservations(ws, gitObs, external);
+    const policy = resolveRunPolicy(ws.strategy ?? {});
+    const frontier = computeFrontier(ws, observations);
+    const { findings } = reconcile(ws, gitObs, external, provenance(ws.strategy ?? {}, adapter, loadedSkillVersion));
+    return { workstream: ws, policy, observations, frontier, findings };
 }
 
 export async function claimSlice({
@@ -1111,6 +1159,7 @@ export async function claimSlice({
     adapter,
     loadedSkillVersion,
     preflightOnly = false,
+    snapshotRevision,
     externalObservations,
     lockTimeoutMs,
 } = {}) {
@@ -1132,6 +1181,16 @@ export async function claimSlice({
         throw new Error(`Workstream '${targetSlug}' does not exist.`);
     }
 
+    let remote;
+    if (launchMode === "remote" && topology.isGitRepo &&
+        (!repoRoot || canonicalComparePath(repoRoot) === canonicalComparePath(topology.mainRepoRoot))) {
+        const before = loadMergedWorkstream(root, targetSlug);
+        const { slice } = sliceRecord(before, validSlice);
+        const observations = toFrontierObservations(before, await observeLiveGit(cwd, before), externalObservations);
+        const base = resolveSliceBase(before, slice, observations);
+        if (base.branch) remote = await observeRemoteTip(topology.mainRepoRoot, base.branch);
+    }
+
     return withFileLock(
         lock,
         async () => {
@@ -1149,6 +1208,11 @@ export async function claimSlice({
             if (!preflightOnly && used(prev)) {
                 return { ...prev, acquired: false };
             }
+            if (prev.parked) throw new Error("Unpark this slice with evidence before claiming it.");
+            if (ws.strategy.planningOnly) throw new Error("Planning-only work cannot launch workers.");
+            if (ws.openQuestions?.some(q => q.kind === "product" && q.status === "open")) {
+                throw new Error("Resolve open product questions before claiming production work.");
+            }
             if (
                 !Number.isSafeInteger(expectedRevision) ||
                 expectedRevision < 0 ||
@@ -1160,8 +1224,13 @@ export async function claimSlice({
                 throw new Error(`Slice '${validSlice}' requires an explicit file fence before claiming.`);
             }
 
-            const hasActiveAttempt = Boolean(prev.attempt && prev.attempt.releasedAt == null);
+            const hasActiveAttempt = holdsReservation(prev);
+            if (!adoptLegacy && Object.values(ws.sliceRecords).some(other => other.malformed ||
+                (holdsReservation(other) && !ws.strategy.slices.some(s => s.sliceId === other.sliceId)))) {
+                throw new Error("Resolve unknown worker ownership before claiming another slice.");
+            }
             if (adoptLegacy) {
+                if (prev.childSessionId || prev.parked) throw new Error("Recover the recorded worker before legacy adoption.");
                 if (prev.attempt !== null) {
                     throw new Error(
                         `Slice '${validSlice}' already has an attempt record and does not need legacy adoption.`,
@@ -1176,6 +1245,12 @@ export async function claimSlice({
             }
             validateParallelFileFencing(ws.strategy.slices);
             const gitObs = topology.isGitRepo ? await observeLiveGit(cwd, ws) : {};
+            if (snapshotRevision !== undefined) {
+                const plan = planResume(recoverySnapshot(ws, gitObs, externalObservations, adapter, loadedSkillVersion));
+                if (plan.snapshotRevision !== snapshotRevision || !plan.nextActions.some(a => a.sliceId === validSlice && a.type === "claim")) {
+                    throw new Error("Stale revision or ineligible claim. Refresh the resume plan.");
+                }
+            }
             const frontierObs = toFrontierObservations(ws, gitObs, externalObservations);
             if (adoptLegacy) {
                 if (!ws.sliceRecords[validSlice]) throw new Error("No legacy record to adopt.");
@@ -1188,7 +1263,7 @@ export async function claimSlice({
                 throw new Error(`Slice '${validSlice}' is not ready to claim (reason: ${reason ?? "unknown"}).`);
             }
             const preflight = await inspectLaunch(topology, plannedSlice, ready, {
-                launchMode, repoRoot, worktreePath, ...(preflightOnly ? { baseSha, targetBranch } : {}),
+                launchMode, repoRoot, worktreePath, remote, ...(preflightOnly ? { baseSha, targetBranch } : {}),
             });
             if (reservedCheckout(Object.values(ws.sliceRecords), validSlice, preflight.worktreePath)) {
                 preflight.problems.push("worker checkout already reserved");
@@ -1224,7 +1299,7 @@ export async function claimSlice({
 }
 
 export async function amendOwnership({
-    cwd = process.cwd(), slug, sliceId, attemptId, expectedRevision, files, reason, lockTimeoutMs,
+    cwd = process.cwd(), slug, sliceId, attemptId, expectedRevision, files, reason, lockTimeoutMs, widen = false, coordinator = false,
 }) {
     assertValidSlug(sliceId, "sliceId");
     if (typeof reason !== "string" || !reason.trim()) throw new Error("An amendment reason is required.");
@@ -1237,15 +1312,22 @@ export async function amendOwnership({
         const { slice, record } = sliceRecord(ws, sliceId);
         const next = transition(record, { type: "update", attemptId, expectedRevision });
         if (Object.values(ws.sliceRecords).some(other => other.malformed ||
-            (other.attempt && !other.attempt.releasedAt && !ws.strategy.slices.some(s => s.sliceId === other.sliceId)))) {
+            (holdsReservation(other) && !ws.strategy.slices.some(s => s.sliceId === other.sliceId)))) {
             throw new Error("Unresolved live ownership. Escalate to coordinator.");
         }
-        const added = ownershipDelta(ws.strategy.slices, slice, record, files);
+        const added = ownershipDelta(ws.strategy.slices, slice, record, files, {
+            widen, coordinator, reason, expectedRevision,
+            protectedGlobs: ws.strategy.slices.flatMap(s => s.protectedGlobs ?? []),
+        });
         if (!added.length) return record;
+        if (widen && record.worktreePath &&
+            canonicalComparePath(topology.currentCheckoutRoot) === canonicalComparePath(record.worktreePath)) {
+            throw new Error("Ask the coordinator to widen scope from its own checkout.");
+        }
         assertScopedFiles(record.worktreePath ?? topology.currentCheckoutRoot, added);
         const now = new Date().toISOString();
         next.ownershipAmendments = [...(record.ownershipAmendments ?? []),
-            { files: added, reason: reason.trim(), attemptId, revision: next.revision, at: now }];
+            { files: added, reason: reason.trim(), attemptId, revision: next.revision, at: now, widened: widen }];
         if (next.checks.verifiedHeadSha || next.verification === "passed") {
             next.verification = "stale";
             next.checks.fenceClean = null;
@@ -1488,6 +1570,9 @@ export async function updateSliceStatus({
             if (!ws) throw new Error(`Workstream '${targetSlug}' does not exist.`);
 
             const { slice: plannedSlice, record: prev } = sliceRecord(ws, validSlice);
+            if (plannedSlice.noPush && (prNumber != null || prUrl || ["open", "merged"].includes(effectivePrStatus))) {
+                throw new Error("A no-push slice cannot publish a PR. Use complete_local.");
+            }
             if (expectedRevision !== prev.revision) {
                 throw new Error("Missing or stale expectedRevision.");
             }
@@ -1745,7 +1830,7 @@ export async function reconcileWorkstream({
                     continue;
                 }
                 const actionable = sliceFindings.filter((f) =>
-                    ["attach_session", "reattach_branch", "verdict_drift", "local_drift"].includes(f.code),
+                    ["attach_session", "reattach_branch", "confirm_delivery", "verdict_drift", "local_drift"].includes(f.code),
                 );
                 if (!actionable.length) continue;
 
@@ -1754,7 +1839,7 @@ export async function reconcileWorkstream({
 
                 for (const finding of actionable) {
                     const active = Boolean(current.attempt && current.attempt.releasedAt == null);
-                    if (finding.code === "attach_session" || finding.code === "reattach_branch") {
+                    if (["attach_session", "reattach_branch", "confirm_delivery"].includes(finding.code)) {
                         if (!active) continue;
                         const worker = external.sessions[current.attempt.id][0];
                         const sessionId = worker.sessionId;
@@ -1782,6 +1867,9 @@ export async function reconcileWorkstream({
                             { now },
                         );
                         if (checkout?.worktreePath) current.attempt = { ...current.attempt, workerReady: true };
+                        if (worker.deliveryKey && current.attempt.delivery) {
+                            current.attempt = recordDelivery(current.attempt, worker.deliveryKey, "confirmed");
+                        }
                         actions.push(finding.code);
                     } else if (finding.code === "local_drift") {
                         if (current.localCompletion?.status !== "current") continue;
@@ -1847,6 +1935,101 @@ export async function reconcileWorkstream({
         },
         { timeoutMs: lockTimeoutMs },
     );
+}
+
+export async function recordSchedule({
+    cwd = process.cwd(), slug, sessionId, automationId, cadence, scheduleState = "active",
+}) {
+    if (![sessionId, automationId, cadence].every(value => typeof value === "string" && value.trim()) ||
+        !["active", "paused", "cleared"].includes(scheduleState)) {
+        throw new Error("Supply an owned automation ID, session ID, cadence and valid schedule state.");
+    }
+    const ws = await mutateWorkstream({
+        cwd, slug,
+        mutate(current) {
+            if (!current.strategy?.scheduled) throw new Error("Scheduling needs explicit opt-in.");
+            const prior = current.automation;
+            if (prior && (prior.sessionId !== sessionId ||
+                (prior.automationId !== automationId && (prior.state !== "cleared" || scheduleState !== "active")))) {
+                throw new Error("Refusing to replace an unrelated automation.");
+            }
+            if (!prior && scheduleState !== "active") throw new Error("No owned schedule to pause or clear.");
+            if (prior?.state === scheduleState && prior?.automationId === automationId && prior.cadence === cadence) return false;
+            current.automation = { sessionId, automationId, cadence, state: scheduleState };
+        },
+    });
+    return ws.automation;
+}
+
+function checkWake(ws, request) {
+    if (!request.wake) return;
+    if (!request.slug || !ws.strategy?.scheduled || ws.automation?.state !== "active" ||
+        request.sessionId !== ws.automation.sessionId || request.automationId !== ws.automation.automationId) {
+        throw new Error("Wake does not match an active automation owned by this workstream.");
+    }
+}
+
+export async function resumeWorkstream(request) {
+    const { cwd = process.cwd(), slug, action, apply, externalObservations = {}, adapter, loadedSkillVersion, repoRoot } = request;
+    const { root, topology } = await resolveStoreRoot(cwd, { create: false });
+    if (repoRoot && canonicalComparePath(repoRoot) !== canonicalComparePath(topology.mainRepoRoot)) {
+        throw new Error("Resume repository mismatch.");
+    }
+    const target = resolveTargetSlug(root, slug);
+    const dir = workstreamDir(root, target);
+    let ws = loadMergedWorkstream(root, target);
+    if (!ws) throw new Error("Select a workstream with /keel-workstream use <slug> before resuming.");
+    const audit = action === "audit";
+    checkWake(ws, request);
+    const external = { ...externalObservations, sessions: { ...externalObservations.sessions } };
+    for (const rec of Object.values(ws.sliceRecords)) {
+        const attempt = rec.attempt;
+        if (!attempt || attempt.releasedAt) continue;
+        const matches = external.sessions[attempt.id];
+        if (!Array.isArray(matches) || matches.length !== 1) continue;
+        const worker = matches[0];
+        if (!worker || (worker.slug && worker.slug !== target) ||
+            (attempt.delivery && (!rec.childSessionId || worker.deliveryKey) &&
+                (worker.slug !== target || worker.sliceId !== rec.sliceId || worker.attemptId !== attempt.id ||
+                    worker.deliveryKey !== attempt.delivery.key))) {
+            external.sessions[attempt.id] = [];
+        }
+    }
+    if (!audit && apply === true) {
+        const unambiguousSessions = Object.fromEntries(Object.entries(external.sessions).filter(([, rows]) =>
+            Array.isArray(rows) && rows.length === 1));
+        await reconcileWorkstream({
+            cwd, slug: target, externalObservations: { ...external, sessions: unambiguousSessions },
+            adapter, loadedSkillVersion, apply: true, expectedRevisions: request.expectedRevisions,
+        });
+        ws = loadMergedWorkstream(root, target);
+        checkWake(ws, request);
+    }
+    const gitObs = topology.isGitRepo ? await observeLiveGit(cwd, ws) : { baseSha: null, slices: {} };
+    const snapshot = recoverySnapshot(ws, gitObs, external, adapter, loadedSkillVersion);
+    if (audit) return auditCompletion(snapshot);
+    const plan = planResume(snapshot);
+    const brief = renderResume(snapshot);
+    return withFileLock(join(dir, "workstream.lock"), async () => {
+        const current = loadMergedWorkstream(root, target);
+        checkWake(current, request);
+        const { lastNotice } = current;
+        if (!isDeepStrictEqual({ ...current, lastNotice }, { ...ws, lastNotice })) {
+            throw new Error("Stale revision during resume. Refresh before continuing.");
+        }
+        const file = join(dir, "RESUME.md");
+        if (!existsSync(file) || readFileSync(file, "utf8") !== brief) atomicWriteText(file, brief);
+        const notice = ["working", "runnable"].includes(plan.status) ? null : plan.notificationKey;
+        const notify = apply === true && notice !== null && notice !== lastNotice;
+        if (apply === true && notice !== (lastNotice ?? null)) {
+            const path = join(dir, "workstream.json");
+            atomicWriteJson(path, { ...readJsonOrNull(path), lastNotice: notice });
+        }
+        const scheduleAction = current.automation?.state === "active"
+            ? plan.humanOnly ? "pause" : plan.status === "complete" ? "clear" : "keep"
+            : "none";
+        return { ...plan, notify, brief, scheduleAction, automation: current.automation ?? null };
+    });
 }
 
 export async function buildHandoffPacket({
@@ -2078,7 +2261,8 @@ export async function buildHandoffPacket({
         lines.push(`## Ticket Assignment — \`${plannedSlice.sliceId}\`: ${plannedSlice.title}`, "");
         if (plannedSlice.summary) lines.push(plannedSlice.summary, "");
         const record = ws.sliceRecords[sliceId];
-        if (plannedSlice.noPush) lines.push("- **Local only**: Do not push or open a PR.");
+        lines.push(plannedSlice.noPush ? "- **Local only**: Do not push or open a PR." :
+            "- **Delivery**: Feature branch and PR only if authorized. Never automatically merge or release.");
         if (plannedSlice.requiredInputs?.length) lines.push(`- **Required inputs**: ${plannedSlice.requiredInputs.join(", ")}`);
         if (record?.attempt && record.attempt.releasedAt == null) {
             lines.push(
@@ -2086,6 +2270,9 @@ export async function buildHandoffPacket({
                 `- **Pinned Slice Base**: \`${record.attempt.baseBranch}\` at \`${record.attempt.baseSha}\``,
             );
             const pin = record.attempt.preflight;
+            if (record.attempt.delivery) {
+                lines.push(`- **Launch receipt**: ${record.attempt.delivery.key}. Acknowledge this workstream, slice, attempt, key, checkout and pinned SHA before editing. Do not start another worker.`);
+            }
             if (pin?.launchMode === "remote") {
                 lines.push("- **Remote checkout**: Before editing, check the pinned HEAD and required files on the worker. " +
                     "Report workerProof with sessionId, branch, headSha and inputs via update_slice. Wait for attempt.workerReady=true.");
@@ -2122,16 +2309,16 @@ export async function buildHandoffPacket({
         lines.push(
             `- **Checkable Exit Predicate**: \`${plannedSlice.exitPredicate || "Tests, typecheck, and 2-axis code-review pass"}\``,
         );
-        const limit = Math.min(2, plannedSlice.maxFixRounds || 2);
+        const limit = plannedSlice.maxFixRounds;
         lines.push(evidencePacket({
             outcome: plannedSlice.summary || plannedSlice.title,
             invariants: plannedSlice.noPush ? "Local only. No commit, push or PR." : "Verify the pinned comparison before delivery.",
             scope: fence.length ? fence : "No edits until ownership is established.",
             evidenceOwner: record?.attempt?.id || plannedSlice.sliceId,
             exitChecks: plannedSlice.verificationCmds?.length ? plannedSlice.verificationCmds : plannedSlice.exitPredicate || "Check the outcome and review the diff.",
-            stopCondition: `Cap self-fix loops at **${limit} rounds** (${record?.retries?.length ?? 0} used). Use record_retry before each fix. Escalate when evidence repeats or the limit is reached.`,
+            stopCondition: `Use record_retry with fresh evidence or a changed hypothesis. Escalate on no progress.${limit ? ` Explicit limit: ${limit} rounds (${record?.retries?.length ?? 0} used).` : ""}`,
         }));
-        lines.push("Use amend_ownership before editing additional paths. Limit: three uncontested files across attempts.");
+        lines.push("Use amend_ownership for exact uncontested paths in scope. Ask the coordinator about justified scope changes.");
         if (plannedSlice.noPush) lines.push("Keep the receipt. Submit complete_local with outcome, review, evidence path and passing checks.");
 
         if (carvePlan?.ledger && carveInventory?.hunks) {

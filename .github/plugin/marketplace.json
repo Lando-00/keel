@@ -6,13 +6,13 @@
   },
   "metadata": {
     "description": "Personal marketplace for the Keel 10x engineering Copilot CLI & App plugin",
-    "version": "0.5.0"
+    "version": "0.6.0"
   },
   "plugins": [
     {
       "name": "keel",
       "description": "Coordinate long-running Copilot work across GitHub and Azure DevOps. Start with /keel-help for setup, advice, teaching and recovery.",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "source": ".",
       "autoUpdate": true
     }

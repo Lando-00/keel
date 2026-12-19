@@ -29,10 +29,12 @@ import {
     recordFact,
     recordLearnSession,
     recordQuestion,
+    recordSchedule,
     recordSpike,
     recordWorkerEvidence,
     releaseSlice,
     reserveLearnSession,
+    resumeWorkstream,
     setPrStrategy,
     switchWorkstream,
     updateSliceStatus,
@@ -97,6 +99,7 @@ export async function dispatchWorkstreamTool(args = {}, cwd = process.cwd(), ada
             const ws = await recordDecision({
                 cwd,
                 slug: args.slug,
+                decisionKey: args.decisionKey,
                 topic: args.topic,
                 decision: args.decision,
                 rationale: args.rationale,
@@ -124,8 +127,26 @@ export async function dispatchWorkstreamTool(args = {}, cwd = process.cwd(), ada
             return JSON.stringify(await claimSlice({ ...args, cwd, adapter, preflightOnly: action === "preflight" }), null, 2);
         }
         case "complete_local":
+        case "park":
+        case "unpark":
         case "record_retry":
             return JSON.stringify(await recordWorkerEvidence({ ...args, cwd }), null, 2);
+        case "schedule":
+            return JSON.stringify(await recordSchedule({ ...args, cwd }), null, 2);
+        case "audit":
+        case "resume": {
+            const result = await resumeWorkstream({ ...args, action, cwd, adapter });
+            if (args.format !== "text") return JSON.stringify(result, null, 2);
+            if (result.brief) {
+                return args.apply ? `${result.brief}\nNotify: ${result.notify}\nSchedule: ${result.scheduleAction}` : result.brief;
+            }
+            return [
+                `${result.workstream}: ${result.status}`,
+                ...result.evidenceGaps.map(gap => `${gap.sliceId ?? "workstream"}: ${gap.reason}`),
+                ...result.held.map(h => `${h.sliceId}: held (${h.deliveryStatus ?? "unknown"})`),
+                ...result.parked.map(p => `${p.sliceId}: parked (${p.reason})`),
+            ].join("\n");
+        }
         case "amend_ownership":
             return JSON.stringify(await amendOwnership({ ...args, cwd }), null, 2);
         case "release":

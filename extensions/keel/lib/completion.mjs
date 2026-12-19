@@ -47,7 +47,7 @@ function proven(slice, rec, { key, digest }) {
             rec.attempt && proof.attemptId === rec.attempt.id && proof.baseSha === rec.attempt.baseSha &&
             (!slice.carveRequired || proof.checks.carveAuditClean === true);
     }
-    return key === "completed" && (rec.pr === "merged" || (rec.pr === "open" && rec.verification === "passed"));
+    return key === "completed" && rec.verification === "passed" && ["merged", "open"].includes(rec.pr);
 }
 
 function reservationConflict(candidate, owners) {
@@ -128,7 +128,9 @@ export function auditCompletion(snapshot) {
             held.push({ sliceId: id, attemptId: attempt?.id, deliveryKey: delivery?.key,
                 deliveryStatus: delivery?.status, childSessionId, baseSha: attempt?.baseSha });
         }
-        if (pending) gap(id, `delivery_${delivery.status}`);
+        const stoppedForReplan = attempt?.releasedAt && attempt.workerStopped === true &&
+            (rec.implementation === "planned" || rec.parked);
+        if (pending && !stoppedForReplan) gap(id, `delivery_${delivery.status}`);
         if (rec.parked) parked.push({ ...rec.parked, sliceId: id });
         if (!ids.has(id) && (active || pending || rec.parked)) return inconsistent("orphan_record", id);
     }

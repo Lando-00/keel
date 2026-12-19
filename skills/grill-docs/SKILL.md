@@ -4,7 +4,7 @@ description: "Grill a plan or feature while maintaining GLOSSARY.md and ADRs; su
 user-invocable: true
 metadata:
   author: Lando-00
-  version: 0.5.0
+  version: 0.6.0
 ---
 
 # Grill Docs
@@ -33,12 +33,12 @@ Enumerate every unsettled question in the request and classify each into one of 
 ## Step 3: Frontier Subagent Panel (Empirical Resolution)
 
 Resolve all Empirical/Technical questions through code and primary sources:
-1. Select 2–3 distinct frontier model slugs from the `task` tool's `model` enum across different vendors (omit `model` when no explicit multi-vendor slugs apply).
-2. Dispatch synchronous `task` subagents in parallel across distinct slices:
+1. Resolve clear questions directly. Use independent perspectives for contested decisions, irreversible choices or when the user requests a panel. Choose available models to suit the risk.
+2. When needed, dispatch independent investigations across distinct questions:
    - **Architecture & Seams**: trace runtime paths (`how`) and deep module boundaries (`codebase-design`).
    - **History & Blast Radius**: trace commit rationale (`why`) and downstream callers (`blast-radius`).
    - **External Specs**: verify third-party APIs or RFCs (`research`) when external dependencies exist.
-3. Record each proven finding (`add_fact`) and settled technical choice (`resolve_decision`, authority `"frontier-panel"`) in `keel_workstream`. Flag cross-layer unknowns that require a full build for `spike-then-carve`.
+3. Record each proven finding (`add_fact`) and settled technical choice (`resolve_decision`) in `keel_workstream`. Attribute only actual panel decisions to the panel. Flag cross-layer unknowns that require a full build for `spike-then-carve`.
 
 **Done when:** Every Empirical/Technical branch is settled in `keel_workstream` with a concrete `file:line`, commit SHA, or command citation, leaving zero technical questions for the human.
 
@@ -54,6 +54,6 @@ Apply `domain-modeling`:
 
 1. Log remaining Human Taste/Product choices in `keel_workstream` (`add_question`).
 2. When zero taste choices exist, report the settled summary and finish.
-3. When 1–4 taste choices exist, present a brief summary of what the panel settled, call `ask_user` once with recommended defaults pre-selected, and record the user's answers (`resolve_decision`, authority `"human-taste"`).
+3. Group related product choices in `ask_user` with recommended defaults. Record the user's answers (`resolve_decision`, authority `"human-taste"`).
 
 **Done when:** Every Human Taste/Product question in `keel_workstream` is resolved.
