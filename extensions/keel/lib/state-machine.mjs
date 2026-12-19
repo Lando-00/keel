@@ -125,6 +125,12 @@ function reserve(record, event, evidence) {
 
 const nonempty = value => typeof value === "string" && value.trim() !== "";
 
+export function holdsReservation({ attempt, implementation, childSessionId }) {
+    if (!attempt) return implementation === "in_progress" || (implementation !== "done" && Boolean(childSessionId));
+    return !attempt.releasedAt || (attempt.workerStopped !== true &&
+        ["pending", "uncertain"].includes(attempt.delivery?.status));
+}
+
 function validCondition(condition) {
     return ["human", "dependency", "external"].includes(condition?.type) && nonempty(condition.value);
 }
@@ -145,6 +151,9 @@ function park(record, { reason, owner, condition }) {
 }
 
 function unpark(record, active, evidence) {
+    if (!active && holdsReservation(record)) {
+        throw new Error("Confirm the worker stopped before reactivating unresolved ownership.");
+    }
     const condition = record.parked?.condition;
     if (!validCondition(condition) || record.implementation !== "blocked" || !nonempty(evidence?.proof) ||
         evidence.type !== condition.type || evidence.value !== condition.value) {
@@ -154,7 +163,7 @@ function unpark(record, active, evidence) {
         ...record.parked, proof: evidence.proof.trim(), revision: record.revision + 1, attemptId: record.attempt?.id ?? null,
     }];
     delete record.parked;
-    record.implementation = active ? "in_progress" : "planned";
+    record.implementation = active ? "in_progress" : record.pr === "open" ? "blocked" : "planned";
     if (!active && record.childSessionId) {
         record.attempt = { ...record.attempt, childSessionId: record.childSessionId };
         record.childSessionId = null;
@@ -165,7 +174,8 @@ export function transition(record, event, evidence = {}) {
     const next = normalizeRecord(record);
     const { type, attemptId, expectedRevision } = event;
     const active = next.attempt && next.attempt.releasedAt == null;
-    if (next.pr === "merged") throw new Error("A merged slice is terminal.");
+    const confirmingStop = type === "release" && !active && next.attempt?.id && holdsReservation(next);
+    if (next.pr === "merged" && !confirmingStop) throw new Error("A merged slice is terminal.");
     if (type === "claim" && attemptId && (next.attempt?.id === attemptId ||
         next.previousAttempts?.some(attempt => attempt.id === attemptId))) {
         return { record: next, acquired: false };
@@ -178,8 +188,16 @@ export function transition(record, event, evidence = {}) {
         throw new Error("Only verify and update accept checks.");
     }
     if (type === "claim") {
-        if (active || next.parked || next.state !== "planned") throw new Error("Can only claim planned work.");
+        if (holdsReservation(next) || next.parked || next.state !== "planned") throw new Error("Can only claim planned work.");
         return reserve(next, event, evidence);
+    }
+    if (confirmingStop) {
+        if (attemptId !== next.attempt.id || evidence.workerStopped !== true) {
+            throw new Error("Confirm the stopped worker with its matching attemptId.");
+        }
+        next.attempt = { ...next.attempt, workerStopped: true, stoppedAt: timestamp(evidence) };
+        next.revision++;
+        return next;
     }
     if (active ? !attemptId || attemptId !== next.attempt.id : attemptId != null) {
         throw new Error("Missing or superseded attemptId.");
@@ -238,7 +256,7 @@ export function transition(record, event, evidence = {}) {
         case "finish":
             if (next.implementation !== "in_progress") throw new Error("Only running work can finish.");
             next.implementation = "done";
-            next.attempt = { ...next.attempt, releasedAt: timestamp(evidence) };
+            next.attempt = { ...next.attempt, releasedAt: timestamp(evidence), workerStopped: true };
             break;
         case "pr_open":
             next.pr = "open";
@@ -273,6 +291,7 @@ export function transition(record, event, evidence = {}) {
                 throw new Error("Confirm failed spawn or stopped worker before release.");
             }
             next.attempt = { ...next.attempt, releasedAt: timestamp(evidence) };
+            if (evidence.workerStopped === true) next.attempt.workerStopped = true;
             if (evidence.spawnFailed && !evidence.workerStopped && next.attempt.delivery) {
                 next.attempt = recordDelivery(next.attempt, next.attempt.delivery.key, "failed");
             }
