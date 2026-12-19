@@ -42,7 +42,7 @@ export function planResume(snapshot) {
         slug: ws.slug, title: ws.title, stage: ws.stage, baseBranch: ws.baseBranch,
         strategy: ws.strategy, decisions: history.decisions, questions: ws.openQuestions,
         facts: ws.empiricalFacts, seams: ws.agreedSeams, records: ws.sliceRecords,
-        policy: snapshot?.policy, observations: snapshot?.observations, findings: snapshot?.findings,
+        policy: snapshot?.policy, automation: ws.automation, observations: snapshot?.observations, findings: snapshot?.findings,
         audit,
     });
     const notificationKey = fingerprint({
@@ -67,13 +67,18 @@ export function renderResume(snapshot) {
         `# Resume ${line(plan.workstream)}: ${line(ws.title)}`,
         `Phase: ${line(ws.stage)} | ${plan.status}`,
         `Base: ${line(ws.baseBranch)} at ${line(observations?.baseSha)}`,
-        `Publication: ${line(policy?.publication)} | No automatic merge | ${policy?.scheduled ? "Scheduled" : "Manual"}`,
+        `Publication: ${line(policy?.publication)} | No automatic merge | Wakes: ${policy?.scheduled ? line(ws.automation?.state ?? "unconfirmed") : "manual"}`,
         `Worker limit: ${policy?.maxConcurrentWorkers ?? "adaptive"}`,
     ];
     if (plan.history.decisions.length || ws.agreedSeams?.length) lines.push("", "## Decisions");
-    for (const d of plan.history.decisions) {
-        lines.push(`- ${line(d.id)} (${line(d.authority)}) ${line(d.topic)}: ${line(d.decision)}. ${line(d.rationale)}`);
-    }
+    const decisions = plan.history.decisions.map(d =>
+        `- ${line(d.id)} (${line(d.authority)}) ${line(d.topic)}: ${line(d.decision)}. ${line(d.rationale)}`);
+    // Summarize older context, never truncate reservations or blockers.
+    let detailBytes = 0;
+    let first = decisions.length;
+    while (first && (detailBytes += Buffer.byteLength(decisions[first - 1])) <= 4096) first--;
+    if (first) lines.push(`- ${first} earlier decisions in workstream.json. Read relevant decisions before editing.`);
+    lines.push(...decisions.slice(first));
     for (const seam of list(ws.agreedSeams)) lines.push(`- Constraint: ${line(seam)}`);
     if (plan.held.length || plan.parked.length || plan.evidenceGaps.length || list(ws.openQuestions).some(q => q?.status === "open")) {
         lines.push("", "## Workers and blockers");

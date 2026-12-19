@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.0
+
+- Rebuild a workstream from saved decisions, live evidence and an automatically generated `RESUME.md`. Use `/keel-workstream audit` to distinguish waiting from completion.
+- Keep uncertain deliveries reserved. Recover matching workers without launching duplicates and park blocked tasks while unrelated work continues.
+- Choose parallelism, retries and uncontested file amendments by need. Old numeric defaults no longer impose ceilings. Explicit limits, permissions and ownership still apply.
+- Support opt-in App wakes with schedule ownership checks. Unattended work may open PRs but never automatically merges them.
+
 ## 0.5.0
 
 - Check the repository, pinned tree and required inputs before a worker starts. Explicitly distinguish new projects from missing source files.

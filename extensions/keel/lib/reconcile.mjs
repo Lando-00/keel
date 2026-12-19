@@ -78,7 +78,7 @@ export async function observeGit({ cwd = process.cwd(), ws }) {
             continue;
         }
 
-        const recordedTree = byCheckout.get(canonicalComparePath(rec.worktreePath));
+        const recordedTree = byCheckout.get(canonicalComparePath(rec.worktreePath ?? rec.attempt?.preflight?.worktreePath));
         const tree = recordedTree ?? trees.find((wt) => rec.branch && wt.branch === rec.branch);
         if (tree) matched.add(tree);
         if (rec.worktreePath && !recordedTree && !merged(rec)) problems.push("missing_worktree");
@@ -136,6 +136,7 @@ function classifyWorker(sliceId, rec, obs, candidates, pr, recordedPr, add) {
     if (candidates.length !== 1) return confirm("ambiguous");
     const worker = candidates[0];
     if (!matches(worker, sliceId, attemptId)) return confirm("unknown");
+    if (worker.deliveryKey && worker.deliveryKey !== rec.attempt?.delivery?.key) return confirm("identity_mismatch");
     const { sessionId = null, status = null } = worker;
     if (childSessionId && sessionId !== childSessionId) return confirm({ sessionId, status });
     if (status === "stopped" || status === "failed_launch") {
@@ -174,6 +175,8 @@ function classifyWorker(sliceId, rec, obs, candidates, pr, recordedPr, add) {
     if (rename) add("reattach_branch", rec.branch, worker.branch, "Confirm Git ancestry and attach this worker and branch together.");
     else if (!childSessionId || (pin?.launchMode === "remote" && !rec.branch && worker.branch)) {
         add("attach_session", null, sessionId, `Attach this session to attempt '${attemptId}'.`);
+    } else if (worker.deliveryKey && ["pending", "uncertain"].includes(rec.attempt.delivery?.status)) {
+        add("confirm_delivery", rec.attempt.delivery.status, sessionId, "Confirm the matching worker receipt without resending.");
     }
     if (status === "idle" && !["merged", "open"].includes(pr ?? recordedPr)) {
         add("idle_without_pr", childSessionId, { sessionId, pr },

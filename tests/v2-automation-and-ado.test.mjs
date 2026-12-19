@@ -261,7 +261,8 @@ test("Lean Autopilot enforces parallel file fencing, computes ready frontier, an
     assert.match(ticketPacket, /strict explicit fence including tests/);
     assert.doesNotMatch(ticketPacket, /plus matching test files/);
     assert.match(ticketPacket, /npm test -- tests\/queue\.test\.js/);
-    assert.match(ticketPacket, /Cap self-fix loops at \*\*2 rounds\*\*/);
+    assert.match(ticketPacket, /record_retry.*fresh evidence/);
+    assert.doesNotMatch(ticketPacket, /2 rounds/);
 });
 
 test("canvas state stores persist cleanly by domain key in isolated COPILOT_HOME", (t) => {

@@ -16,7 +16,7 @@ export function formatWorkstreamSummary(ws, frontier, report) {
         `keel: ${ws.slug} — "${ws.title}"`,
         `  Stage:    ${ws.stage} (forge: ${ws.forge || "local"}, base: ${ws.baseBranch || "main"})`,
         `  Strategy: ${ws.strategy?.selected ? `${ws.strategy.selected} (${ws.strategy.estimatedPrs || "?"} PRs)` : "(not chosen yet)"}`,
-        `  Profile:  ${profile} | Learn: ${learn ? "on" : "off"} | Worker cap: ${ws.strategy?.maxConcurrentWorkers ?? 2}`,
+        `  Profile:  ${profile} | Learn: ${learn ? "on" : "off"} | Worker cap: ${ws.strategy?.maxConcurrentWorkers ?? "adaptive"}`,
         `  Ledger:   ${ws.empiricalFacts?.length || 0} fact(s), ${ws.decisions?.length || 0} decision(s), ${openProduct.length} open product question(s), ${openEmpirical.length} open empirical question(s)`,
     ];
     if (ws.learnSessionId) {
