@@ -57,6 +57,9 @@ export function formatWorkstreamSummary(ws, frontier, report) {
         }
     }
     if (report?.findings.length) lines.push(formatReconcileReport(report));
+    if (!ws.request?.length && ws.strategy?.slices?.length) {
+        lines.push("  The user's own request is not saved. Pass it word for word as `request` so later workers have it.");
+    }
     if (frontier?.ready?.length) lines.push(`  Next: begin ${frontier.ready.map(item => item.sliceId).join(" or ")}`);
     const unchecked = (ws.strategy?.slices ?? []).filter(s => !s.verificationCmds?.length && !ws.sliceRecords?.[s.sliceId]?.attempt);
     if (unchecked.length && ws.strategy.profile !== "explore") {

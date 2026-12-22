@@ -7,7 +7,9 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { adviseSkills } from "../extensions/keel/lib/advisor.mjs";
 import { assertCheckOnly, splitCommand } from "../extensions/keel/lib/checks.mjs";
+import { humanMessages, mergeRequest } from "../extensions/keel/lib/request.mjs";
 import { resolveGoal } from "../extensions/keel/lib/store.mjs";
+import { dispatchWorkstreamTool } from "../extensions/keel/lib/tools.mjs";
 import { runWorkflowCommand } from "../extensions/keel/lib/workflow-commands.mjs";
 
 const cli = join(dirname(fileURLToPath(import.meta.url)), "..", "scripts", "keel-cli.mjs");
@@ -306,4 +308,29 @@ test("after a restart a new agent continues in the same checkout", t => {
     edit(found.checkout, "a");
     assert.ok(ctx.done(found.checkout, "node", "check.mjs", "a.txt").ok);
     assert.equal(ctx.audit(), "complete");
+});
+test("the user's own words reach every ticket and survive a restart", async t => {
+    const ctx = repo(t);
+    const said = [{ id: "1", text: "Round halves to even.\nNever touch legacy.txt. token=abc123secret" }];
+    const call = args => dispatchWorkstreamTool({ slug: "demo", ...args }, ctx.main, undefined, async () => said);
+    await call({ action: "open", title: "Demo", baseBranch: "main", slices: [slice("a", { summary: "Add tax." }), slice("b")] });
+    said.push({ id: "2", text: "Also support CHF." });
+    const { ticket } = JSON.parse(await call({ action: "begin", sliceId: "a" }));
+    for (const text of ["> Round halves to even.", "> Never touch legacy.txt.", "> Also support CHF.", "Build only your part"]) assert.ok(ticket.includes(text), text);
+    assert.doesNotMatch(ticket, /abc123secret/);
+    const resumed = JSON.parse(ctx.keel(ctx.main, "workitem", "resume", "demo").out);
+    assert.match(resumed.interrupted[0].ticket, /Round halves to even/);
+});
+
+test("only messages a person typed are kept, and long histories keep the first and newest", () => {
+    const event = (content, data = {}, extra = {}) => ({ type: "user.message", id: content, data: { content, ...data }, ...extra });
+    const kept = humanMessages([event("real"), event("skill text", { source: "skill-keel" }), event("go on", { isAutopilotContinuation: true }),
+        event("from agent", { causalDependencies: ["x"] }), event("<system_notification>done"), event("child", {}, { agentId: "a" }), { type: "assistant.message", data: { content: "x" } }]);
+    assert.deepEqual(kept.map(item => item.text), ["real"]);
+    const long = Array.from({ length: 9 }, (_, i) => ({ id: String(i), text: `${i}`.repeat(3000) }));
+    const merged = mergeRequest([], long);
+    assert.equal(merged[0].id, "0");
+    assert.equal(merged.at(-1).id, "8");
+    assert.ok(merged.length < 9);
+    assert.equal(mergeRequest(merged, [long[8]]), merged);
 });

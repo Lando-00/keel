@@ -5,6 +5,7 @@ import { CanvasError, createCanvas, joinSession } from "@microsoft/copilot-sdk/e
 
 import manifest from "./extension.json" with { type: "json" };
 import { bindKeelCanvases } from "./lib/canvases.mjs";
+import { humanMessages } from "./lib/request.mjs";
 import { runWorkflowCommand } from "./lib/workflow-commands.mjs";
 import {
     createKeelTools,
@@ -186,7 +187,9 @@ session = await joinSession({
         })),
     },
     tools: {
-        definitions: createKeelTools(() => process.cwd()),
+        definitions: createKeelTools(() => process.cwd(), {
+            userMessages: async () => humanMessages(await session.getEvents()),
+        }),
     },
     canvases: {
         definitions: bindKeelCanvases(manifest.canvases, { createCanvas, CanvasError }),

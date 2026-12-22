@@ -33,6 +33,7 @@ import {
     recordSpike,
     recordWorkerEvidence,
     releaseSlice,
+    rememberRequest,
     reserveLearnSession,
     resolveGoal,
     resumeWorkstream,
@@ -49,8 +50,13 @@ async function inventoryFor(slices, cwd) {
         ? discoverCompanions(cwd) : undefined;
 }
 
-export async function dispatchWorkstreamTool(args = {}, cwd = process.cwd(), adapter) {
+export async function dispatchWorkstreamTool(args = {}, cwd = process.cwd(), adapter, userMessages) {
     const action = args.action || "status";
+    // Read the conversation before starting work, and save it once the plan exists.
+    const remember = async slug => {
+        const spoken = userMessages ? await userMessages().catch(() => []) : [];
+        await rememberRequest({ cwd, slug, messages: spoken.length ? spoken : args.request?.trim() ? [{ text: args.request }] : [] });
+    };
     switch (action) {
         case "open": {
             const ws = await openWorkstream({
@@ -60,7 +66,8 @@ export async function dispatchWorkstreamTool(args = {}, cwd = process.cwd(), ada
                 ref: args.ref,
                 baseBranch: args.baseBranch,
             });
-            if (!args.slices?.length) return formatWorkstreamSummary(ws);
+            await remember(ws.slug);
+            if (!args.slices?.length) return formatWorkstreamSummary(await getWorkstream({ cwd, slug: ws.slug }));
             const { slug, title, ref, ...plan } = args;
             return formatWorkstreamSummary(await setPrStrategy({
                 strategy: args.slices.length === 1 ? "single-surgical" : "tracer-slices", rationale: ws.title,
@@ -68,6 +75,7 @@ export async function dispatchWorkstreamTool(args = {}, cwd = process.cwd(), ada
             }));
         }
         case "begin":
+            if (userMessages) await remember(args.slug);
             return JSON.stringify(await beginSlice({ cwd, slug: args.slug, sliceId: args.sliceId, checkout: args.checkout,
                 externalObservations: args.externalObservations, adapter }), null, 2);
         case "start":
@@ -463,9 +471,9 @@ export async function dispatchCarveTool(args = {}, cwd = process.cwd()) {
  * Builds runtime Tool definitions directly from `extension.json` declarations
  * so dormant-manifest advertisements and live registrations never drift.
  */
-export function createKeelTools(getCwd = () => process.cwd()) {
+export function createKeelTools(getCwd = () => process.cwd(), { userMessages } = {}) {
     const dispatchByName = {
-        keel_workstream: (args) => dispatchWorkstreamTool(args, getCwd(), loadedAdapter("extension", dispatchWorkstreamTool)),
+        keel_workstream: (args) => dispatchWorkstreamTool(args, getCwd(), loadedAdapter("extension", dispatchWorkstreamTool), userMessages),
         keel_advise_skills: (args) => dispatchAdviseTool(args, getCwd()),
         keel_worktree: (args) => dispatchWorktreeTool(args, getCwd()),
         keel_carve: (args) => dispatchCarveTool(args, getCwd()),

@@ -27,7 +27,7 @@ Record a decision or fact only when a worker must know it and could not see it i
 
 ## Stage 2: Plan
 
-Call `open` with the title and tickets together. For each ticket give the outcome, its files including tests, and exact commands in the verification list. Those commands are what Keel accepts as proof, so choose ones that fail without the change.
+Call `open` with the title and tickets together. Keel saves the user's own words and puts them in every ticket, so summarize the outcome without copying each rule. For each ticket give the outcome, its files including tests, and exact commands in the verification list. Those commands are what Keel accepts as proof, so choose ones that fail without the change.
 
 Prefer the fewest tickets that can be reviewed alone. Choose the split with [PR strategies](references/pr-strategies.md). Add a dependency only when one ticket needs another's code. Two workers cost more than one, so split for speed or independence, not neatness.
 
@@ -48,4 +48,4 @@ Judge other agents' objections on evidence. An objection with a failing example 
 
 ## Report
 
-Tell the user what now works, how it was shown, and anything unproven or waiting on them. If the audit lists self-reported checks, say so. Leave out ticket, attempt and revision numbers unless asked.
+Check the result against the user's own words, not just the tickets. Then tell them what now works, how it was shown, and anything unproven or waiting on them. If the audit lists self-reported checks, say so. Leave out ticket, attempt and revision numbers unless asked.

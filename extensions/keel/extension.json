@@ -697,6 +697,10 @@
               "reported"
             ],
             "description": "observed (default when tickets name checks) accepts only checks Keel ran. reported trusts the worker and is flagged in the audit."
+          },
+          "request": {
+            "type": "string",
+            "description": "The user's request word for word, for open. Copilot sessions fill this in automatically."
           }
         },
         "required": [

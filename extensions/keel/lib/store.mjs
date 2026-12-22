@@ -28,6 +28,7 @@ import { planResume, renderResume } from "./recovery-plan.mjs";
 import { auditCompletion } from "./completion.mjs";
 import { checkSource, finishLocal, observeLocal, recordRetry } from "./local-delivery.mjs";
 import { fingerprintLocal } from "./evidence.mjs";
+import { mergeRequest } from "./request.mjs";
 import { renderTicket } from "./ticket.mjs";
 import { observeGit, reconcile } from "./reconcile.mjs";
 import { holdsReservation, normalizeRecord, recordDelivery, transition } from "./state-machine.mjs";
@@ -1217,6 +1218,15 @@ export async function recordWorkerEvidence({ cwd = process.cwd(), slug, sliceId,
     });
 }
 
+export async function rememberRequest({ cwd = process.cwd(), slug, messages }) {
+    if (!messages?.length) return null;
+    return mutateWorkstream({ cwd, slug, mutate(ws) {
+        const merged = mergeRequest(ws.request, messages);
+        if (merged === ws.request || !merged.length) return false;
+        ws.request = merged;
+    } });
+}
+
 /** Finds the ticket a worker owns from its checkout or attempt ID, so workers need no other identifiers. */
 export async function locateWorker({ cwd = process.cwd(), attemptId } = {}) {
     const { root, topology } = await resolveStoreRoot(cwd, { create: false });
@@ -2263,7 +2273,7 @@ export async function resumeWorkstream(request) {
             ? plan.humanOnly ? "pause" : plan.status === "complete" ? "clear" : "keep"
             : "none";
         const interrupted = await unfinishedCheckouts(root, target, ws, plan.held);
-        return { ...plan, ...(interrupted.length ? { interrupted } : {}), notify, brief, scheduleAction, automation: current.automation ?? null };
+        return { ...plan, ...(interrupted.length ? { interrupted } : {}), ...(ws.request && !interrupted[0]?.ticket ? { request: ws.request.map(item => item.text) } : {}), notify, brief, scheduleAction, automation: current.automation ?? null };
     });
 }
 
