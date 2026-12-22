@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { canonicalComparePath, isValidSlug, runCommand } from "./command.mjs";
 import { isPlanned, missingChecks, plannedChecks, runCheck, showCommand } from "./checks.mjs";
+import { auditCarve } from "./carve.mjs";
 import { fingerprintLocal } from "./evidence.mjs";
 import { outsideChanges } from "./local-delivery.mjs";
 import {
@@ -186,9 +187,24 @@ export async function finishWork({ cwd = process.cwd(), summary, review, limits,
         return { finished: false, message: `Not finished. These checks have not passed on the current files:\n${list.map(item => keelCommand(`check -- ${showCommand(item)}`)).join("\n")}` };
     }
     const guard = { cwd, slug: ws.slug, sliceId: slice.sliceId, expectedRevision: record.revision };
+    const carved = slice.carveRequired || record.carveRequired || ws.carveSummary?.plannedSlices.includes(slice.sliceId);
+    let carveChecks = {};
+    if (carved) {
+        if (await git(checkout, "status", "--porcelain")) return { finished: false, message: "Commit your changes so the prototype split can be checked, then run done again." };
+        const audit = await auditCarve({ cwd: checkout, slug: ws.slug, mode: "slice", sliceId: slice.sliceId, baseRef: baseSha });
+        if (!audit.ok) {
+            const problems = [
+                ...audit.missingAssignedFiles.map(item => `missing ${item}`),
+                ...audit.partialOrModifiedHunks.filter(item => !item.splitAcrossSlices).map(item => `changed ${item.hunkId} (${item.path})`),
+                ...audit.unexpectedOverlapFiles.map(item => `belongs to another ticket: ${item}`),
+            ];
+            return { finished: false, message: `This ticket does not match its share of the prototype:\n${problems.join("\n")}` };
+        }
+        carveChecks = { carveAuditClean: true };
+    }
     if (slice.noPush) {
         const done = await recordWorkerEvidence({ ...guard, action: "complete_local", attemptId: record.attempt.id, noPush: true,
-            checks: { testsPassed: true, codeReviewClean: true, ...(slice.carveRequired ? { carveAuditClean: record.checks?.carveAuditClean === true } : {}) },
+            checks: { testsPassed: true, codeReviewClean: true, ...carveChecks },
             review, outcome: summary, limits, evidenceRoot: "keel", evidencePath: run.receipt });
         const { status } = await resumeWorkstream({ cwd, slug: ws.slug, action: "audit" });
         return { finished: true, record: done, message: `Finished ${slice.sliceId}. Workstream: ${status}.` };
@@ -200,6 +216,6 @@ export async function finishWork({ cwd = process.cwd(), summary, review, limits,
     const active = record.attempt.releasedAt == null;
     const done = await updateSliceStatus({ ...guard, attemptId: active ? record.attempt.id : undefined, coordinator: !active,
         targetBranch: record.targetBranch ?? record.attempt.baseBranch, baseSha, headSha, state: "verified", workerFinished: active || undefined,
-        checks: { testsPassed: true, codeReviewClean: true }, notes: `${summary} Reviewed: ${review}` });
+        checks: { testsPassed: true, codeReviewClean: true, ...carveChecks }, notes: `${summary} Reviewed: ${review}` });
     return { finished: true, record: done, message: `Finished ${slice.sliceId} at ${headSha.slice(0, 7)}. Ready for a PR from ${record.branch} into ${done.targetBranch}.` };
 }

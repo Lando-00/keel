@@ -1,59 +1,39 @@
 ---
 name: grill-docs
-description: "Grill a plan or feature while maintaining GLOSSARY.md and ADRs; supports `auto` frontier-panel resolution before a final human taste gate."
+description: "Settle a large or contested design before building: answer technical questions from evidence, then ask the user only about product choices."
 user-invocable: true
 metadata:
   author: Lando-00
-  version: 0.6.0
+  version: 0.7.0
 ---
 
 # Grill Docs
 
-Load `keel_workstream` via `tool_search_tool`. `/keel-grill` selects this skill, not Matt's interview. If companion skills are absent, ask one focused question at a time in interactive mode and maintain domain docs directly. If independent panelists are unavailable, label the result as a single-agent investigation, not a panel decision.
+Turn an unclear idea into settled decisions. Stop at decisions. Do not implement.
 
-- **`auto` mode** (default when invoked with `auto` or from `keel`): execute Steps 1–5 below.
-- **`interactive` mode** (when invoked without `auto` for live Socratic Q&A): run Step 1, then invoke `grilling` and `domain-modeling` together in frontier rounds. After the user confirms shared understanding, record each settled decision and seam in `keel_workstream` via `resolve_decision`.
+- **`auto`** (default from `keel`): answer everything you can yourself, then ask the user once.
+- **`interactive`**: use `grilling` with the user, one focused question at a time.
 
-## Step 1: Bootstrap Repo Docs
+## Step 1: Separate the questions
 
-1. Open or load the active workstream in `keel_workstream`.
-2. Initialize `docs/agents/issue-tracker.md` and `docs/agents/domain.md` via `keel_workstream` (`init_tracker_docs`) whenever either file is absent.
-3. Read `GLOSSARY.md` (or `GLOSSARY-MAP.md`) and any touched `docs/adr/*.md` files.
+List what is undecided. Sort each into **provable** (behavior, callers, performance, API facts) or **taste** (what users should see, scope, business rules, naming).
 
-**Done when:** Active workstream, tracker doc, and existing glossary vocabulary are loaded in context.
+**Done when:** each open question is in one group.
 
-## Step 2: Partition the Decision Tree
+## Step 2: Prove what can be proven
 
-Enumerate every unsettled question in the request and classify each into one of two buckets:
-- **Empirical / Technical**: existing control flow, state lifecycles, caller blast radius, schema compatibility, SDK behavior, module seam placement, performance, error contracts.
-- **Human Taste / Product**: user-visible behavior preferences, scope cutoffs, business rules, or choosing between two valid domain terms.
+Read the code or run something. A small experiment beats a debate. Get a second model's view only for a choice that is hard to reverse, and ask it for a counterexample rather than an opinion. If a question needs a full build to answer, plan a throwaway spike.
 
-**Done when:** Every open question is explicitly classified as either Empirical/Technical or Human Taste/Product.
+**Done when:** each provable question has an answer with a file and line, a command result or a primary source.
 
-## Step 3: Frontier Subagent Panel (Empirical Resolution)
+## Step 3: Ask about taste
 
-Resolve all Empirical/Technical questions through code and primary sources:
-1. Resolve clear questions directly. Use independent perspectives for contested decisions, irreversible choices or when the user requests a panel. Choose available models to suit the risk.
-2. When needed, dispatch independent investigations across distinct questions:
-   - **Architecture & Seams**: trace runtime paths (`how`) and deep module boundaries (`codebase-design`).
-   - **History & Blast Radius**: trace commit rationale (`why`) and downstream callers (`blast-radius`).
-   - **External Specs**: verify third-party APIs or RFCs (`research`) when external dependencies exist.
-3. Record each proven finding (`add_fact`) and settled technical choice (`resolve_decision`) in `keel_workstream`. Attribute only actual panel decisions to the panel. Flag cross-layer unknowns that require a full build for `spike-then-carve`.
+Ask the remaining product questions together with `ask_user`. Give a recommendation and what each option costs. If there are none, say so and finish.
 
-**Done when:** Every Empirical/Technical branch is settled in `keel_workstream` with a concrete `file:line`, commit SHA, or command citation, leaving zero technical questions for the human.
+**Done when:** no product question is open.
 
-## Step 4: Inline Glossary & ADR Sync
+## Step 4: Keep what lasts
 
-Apply `domain-modeling`:
-- Write resolved ubiquitous domain terms directly into `GLOSSARY.md` (pure domain concepts, zero implementation details).
-- Write an ADR under `docs/adr/NNNN-<slug>.md` only when a choice is hard to reverse, surprising without context, and a genuine trade-off.
+If a workstream is open, record decisions that workers need with `resolve_decision`. Update `GLOSSARY.md` only for a term the project will keep using. Write an ADR only for a choice that is hard to reverse, surprising later and had a real alternative. Follow the project's existing docs. Do not create new ones for a single feature.
 
-**Done when:** `GLOSSARY.md` and any qualifying ADR reflect every domain term and architectural trade-off settled so far.
-
-## Step 5: Taste Gate
-
-1. Log remaining Human Taste/Product choices in `keel_workstream` (`add_question`).
-2. When zero taste choices exist, report the settled summary and finish.
-3. Group related product choices in `ask_user` with recommended defaults. Record the user's answers (`resolve_decision`, authority `"human-taste"`).
-
-**Done when:** Every Human Taste/Product question in `keel_workstream` is resolved.
+**Done when:** someone who missed this conversation could build the right thing.

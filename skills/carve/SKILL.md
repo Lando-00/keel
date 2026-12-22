@@ -4,7 +4,7 @@ description: "Split a prototype PR, spike branch, or oversized diff into 100%-ac
 user-invocable: true
 metadata:
   author: Lando-00
-  version: 0.6.0
+  version: 0.7.0
 ---
 
 # Carve
@@ -30,7 +30,7 @@ Invoke `codebase-design` and `principle-sequence-verifiable-units`:
 
 ## Step 3: Build & Audit Slices
 
-Launch per-slice workers using [`../keel/references/execute-and-ship.md`](../keel/references/execute-and-ship.md). Inside each slice worker, run `keel_carve` (`audit`, `mode: "slice"`) alongside its **exit predicate** before opening the slice PR.
+Start each slice with `begin`, as in [Keel's build stage](../keel/SKILL.md). The `done` command in each ticket runs the slice audit along with its checks. Open PRs as described in [delivery](../keel/references/delivery.md).
 
 **Done when:** Every planned slice has an open PR, passes its `mode: "slice"` bleed/completeness audit, and passes its `rewrite` behavioral tests.
 

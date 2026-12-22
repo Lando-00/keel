@@ -137,6 +137,6 @@ export function plan(ctx, slug = "invoices") {
     ctx.keel("set_strategy", {
         strategy: "tracer-slices", rationale: "One local change", profile: "quick", maxConcurrentWorkers: 1, proof: "reported",
         slices: [{ sliceId, title: "Invoice calculations", files: ["billing.mjs"], requiredInputs: ["billing.mjs"],
-            noPush: true, verificationCmds: ["node check.mjs"], exitPredicate: "Check and review local changes" }],
+            noPush: slug !== "empty", verificationCmds: ["node check.mjs"], exitPredicate: "Check and review local changes" }],
     }, slug);
 }

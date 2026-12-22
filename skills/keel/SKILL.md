@@ -1,47 +1,51 @@
 ---
 name: keel
-description: "Plan, claim, reconcile, and verify work across GitHub and Azure DevOps with isolated App or CLI workers and optional teaching."
+description: "Coordinate work that needs several workers, several PRs, or must survive a restart, on GitHub or Azure DevOps. Not for a single ordinary change."
 user-invocable: true
 metadata:
   author: Lando-00
-  version: 0.6.0
+  version: 0.7.0
 ---
 
 # Keel
 
-Load `keel_workstream`, `keel_advise_skills`, `keel_worktree`, and `keel_carve` via `tool_search_tool`.
+Keel remembers the plan, keeps workers out of each other's files, and runs the checks that decide when work is done. The code enforces those rules, so this guide covers only judgment.
 
-Use Keel for substantial features and long-running work, not routine edits. Offer `/keel-help` for examples or `/keel-setup` for optional companions. Respect explicit requests first, then the selected workstream's settings. Never install or activate a companion implicitly.
+**Is Keel needed?** One change in one checkout needs no workstream. Do it directly, prove it works and say so. Use Keel when work splits across workers or PRs, or must survive a restart. If the user asks for Keel by name, use it.
 
-## Stage 1: Intake
+Load `keel_workstream` with `tool_search_tool`. Load `keel_carve` only to split a prototype.
 
-1. Open or resume the workstream with `keel_workstream` (`open` or `status`). Honor a supplied slug throughout. On `/keel-resume`, reconcile first and continue the recorded stage rather than reopening or replanning.
-2. State the outcome and relevant risks briefly. Skip repeated introductions on resume.
-3. Route by starting state:
-   - **Resume or wake**: Run `resume` for the explicit project and slug. Follow [the execution guide](references/execute-and-ship.md). Never infer completion from the queue or chat.
-   - **Explore**: Record findings and supporting evidence. Stop before production dispatch.
-   - **Bug or regression** -> ensure repo tracker docs exist (`keel_workstream` `init_tracker_docs`), use `diagnosing-bugs` if available or reproduce directly, then jump to Stage 3 (`single-surgical`).
-   - **Feature, design, or refactor** -> continue to Stage 2.
+## Stage 1: Understand
 
-**Done when:** An active workstream is recorded in `keel_workstream` and the starting route is stated.
+1. To continue saved work, use `resume` with the user's own words as the goal, and follow [recovery](references/recovery.md). Do not replan finished decisions.
+2. Otherwise state the outcome, how it will be proven and any limits. Read the code before planning.
+3. Settle technical questions yourself by running or reading something. Ask the user only about product choices, together, with a recommendation. For a large or contested design, use `grill-docs`.
 
-## Stage 2: Grill & Domain Alignment
+Record a decision or fact only when a worker must know it and could not see it in the code. Record a question only if it is a product choice still waiting for the user.
 
-Invoke the `grill-docs` skill (`auto` mode by default; `interactive` mode only when the user explicitly requests back-and-forth Q&A).
+**Done when:** you can say what success looks like and which command or screenshot would show it.
 
-**Done when:** Every technical branch is settled with cited evidence, `GLOSSARY.md` and qualifying ADRs are updated, and zero open `product` questions remain in `keel_workstream`.
+## Stage 2: Plan
 
-## Stage 3: Spec, Skill Stamp & PR Strategy
+Call `open` with the title and tickets together. For each ticket give the outcome, its files including tests, and exact commands in the verification list. Those commands are what Keel accepts as proof, so choose ones that fail without the change.
 
-1. Call `keel_advise_skills` with the requested profile and available host tools. Use `quick` for small regressions, `standard` by default, or `full` for extended risk review. `learn` adds teaching to standard delivery. Users can also request teaching with any profile. Run only relevant, available skills.
-2. Select the PR strategy and count using [`references/pr-strategies.md`](references/pr-strategies.md).
-3. Lock the policy and slice graph with `set_strategy`. Separate required existing inputs from new outputs. Declare a new project only for intentional greenfield work. Record explicit no-push requests on the affected slices. Declare source and test ownership, exclusive resources and a checkable exit command. Parallel file fences must not overlap. Reserve dependencies for code prerequisites.
-4. Give each slice one evidence owner, an outcome, invariants, scope, exit checks and a stop condition. Suggest methods rather than prescribing them. Choose parallelism according to dependencies, available resources and complexity. Leave numeric ceilings unset unless explicitly requested. Preserve user restrictions. Schedule only on request.
+Prefer the fewest tickets that can be reviewed alone. Choose the split with [PR strategies](references/pr-strategies.md). Add a dependency only when one ticket needs another's code. Two workers cost more than one, so split for speed or independence, not neatness.
 
-**Done when:** `keel_workstream` holds a locked strategy and an acyclic, file-fenced slice graph (or explicit spike hypotheses for `spike-then-carve`).
+Mark tickets local only when the user does not want anything pushed. Name a risk on a ticket only if you can point at it in this work. Then `keel_advise_skills` can suggest a method.
 
-## Stage 4: Claim, launch and verify
+**Done when:** every ticket has an outcome, files and a command that proves it.
 
-Follow [the execution guide](references/execute-and-ship.md). Reconcile before resuming. Make an atomic `claim` before launching each worker. Spawn only on `acquired: true`. If requested (`/keel-teach` or Learn opt-in), open or reuse one interactive Learn child from an App orchestrator, or teach inline on CLI, child, or standalone chats.
+## Stage 3: Build
 
-**Done when:** `audit` reports `complete` on current evidence. No-push work needs current local proof. Published work needs verified open PRs or confirmed merges. Never merge automatically. Learn is optional. Exploration requires recorded findings.
+1. Call `begin` for each ticket worth starting now. It reserves the work, prepares a checkout and returns the full ticket. For App sessions that make their own checkout, ask for a host checkout.
+2. Start one worker per `acquired: true`, and pass the ticket unchanged. Add only context the ticket lacks. If you are doing the work yourself, follow the ticket.
+3. Let workers work. They finish with the `done` command in the ticket, which runs the check. Read the result rather than asking for a report.
+4. Open PRs only when asked or already agreed. For stacks, landing and stopped workers, see [delivery](references/delivery.md).
+
+Judge other agents' objections on evidence. An objection with a failing example is a bug. One without is an opinion. Ask one fresh reviewer to look at risky or visible work, for two rounds at most.
+
+**Done when:** `audit` reports `complete`. An empty queue is not completion.
+
+## Report
+
+Tell the user what now works, how it was shown, and anything unproven or waiting on them. If the audit lists self-reported checks, say so. Leave out ticket, attempt and revision numbers unless asked.
