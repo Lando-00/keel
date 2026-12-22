@@ -344,7 +344,7 @@ test("replay is idempotent, release requires confirmed stop, and stale attempts/
         cwd: repoDir, sliceId: "02-b", attemptId: "att-b-1",
         expectedRevision: claimedB.revision, workerStopped: true, reason: "interrupted",
     });
-    assert.equal(interrupted.state, "blocked");
+    assert.equal(interrupted.state, "planned");
 });
 
 test("real Git audits enforce clean tree and strict fence, detect live drift, stack planned children, and confirm merges", async (t) => {
@@ -489,7 +489,7 @@ test("real Git audits enforce clean tree and strict fence, detect live drift, st
     assert.equal(claimedB.targetBranch, "feat/01-parent");
     assert.equal(claimedB.baseSha, headA1);
     const packet = await buildHandoffPacket({ cwd: repoDir, target: "ticket", sliceId: "02-child" });
-    assert.ok(packet.includes(`\`feat/01-parent\` at \`${headA1}\``));
+    assert.ok(packet.includes(`feat/01-parent at ${headA1}`));
 
     await assert.rejects(
         () =>
@@ -748,9 +748,8 @@ test("setPrStrategy preserves partial policy selections and unknowns, normalizes
     );
 
     const packet = await buildHandoffPacket({ cwd: repoDir, slug: "policy-ws", target: "slice", sliceId: "01-api" });
-    assert.match(packet, /strict explicit fence including tests/);
-    assert.doesNotMatch(packet, /plus matching test files/);
-    assert.match(packet, /`db`, `migrations`/);
+    assert.match(packet, /You own: .*To change another file, call amend_ownership/);
+    assert.match(packet, /You alone may use: db, migrations/);
 });
 
 test("legacy v2 fixtures load without disk rewrite, reject direct bypass, preserve malformed/orphan records, and support explicit adoption", async (t) => {

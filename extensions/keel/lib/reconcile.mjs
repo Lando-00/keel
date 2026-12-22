@@ -105,6 +105,13 @@ export async function observeGit({ cwd = process.cwd(), ws }) {
             problems,
         };
     }
+    // A retired attempt's checkout is known work kept for reference, not an orphan.
+    for (const rec of Object.values(ws.sliceRecords ?? {})) {
+        for (const attempt of [rec?.attempt, ...(rec?.previousAttempts ?? [])]) {
+            const kept = attempt?.left && trees.find(tree => tree.branch && tree.branch === attempt.left.branch);
+            if (kept) matched.add(kept);
+        }
+    }
     const unmatchedWorktrees = [];
     for (const tree of trees) {
         if (tree.path === topology.mainRepoRoot || matched.has(tree) || !tree.branch?.startsWith("keel/")) continue;

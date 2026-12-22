@@ -72,10 +72,10 @@ function editing(rec) {
 
 export function auditCompletion(snapshot) {
     const { workstream: ws, observations, findings, frontier, policy } = snapshot ?? {};
-    const held = [], parked = [], evidenceGaps = [], nextActions = [];
+    const held = [], parked = [], evidenceGaps = [], nextActions = [], selfReported = [];
     const result = status => ({
         workstream: ws?.slug, status, humanOnly: status === "needs_input",
-        held, parked, evidenceGaps, nextActions,
+        held, parked, evidenceGaps, nextActions, ...(selfReported.length ? { selfReported } : {}),
     });
     const gap = (sliceId, reason) => evidenceGaps.push({ sliceId, reason });
     function inconsistent(reason, sliceId = null) {
@@ -177,7 +177,10 @@ export function auditCompletion(snapshot) {
         if (key !== supplied.get(id).key || digest !== supplied.get(id).digest) gap(id, "frontier_changed");
         else if (observations.slices[id]?.evidenceProblem) gap(id, "evidence_unreadable");
         else if (observations.slices[id]?.problems?.length && rec.pr !== "merged") gap(id, "checkout_unknown");
-        else if (proven(slice, rec, fresh.get(id))) verified.add(id);
+        else if (proven(slice, rec, fresh.get(id))) {
+            verified.add(id);
+            if ((rec.localCompletion?.checksSource ?? rec.checks?.source) === "reported") selfReported.push(id);
+        }
         else if (!explore && rec.state === "planned" && key === "ready") candidates.push(slice);
         else gap(id, reason ?? "unfinished");
     }
@@ -185,7 +188,8 @@ export function auditCompletion(snapshot) {
     const ready = new Map();
     function gitReady(id) {
         if (!ready.has(id)) {
-            ready.set(id, verified.has(id) && !records.get(id).localCompletion && dependencies.get(id).every(gitReady));
+            const usable = !records.get(id)?.localCompletion || observations.slices[id]?.localReady === true;
+            ready.set(id, verified.has(id) && usable && dependencies.get(id).every(gitReady));
         }
         return ready.get(id);
     }

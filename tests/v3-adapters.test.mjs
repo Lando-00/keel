@@ -44,7 +44,7 @@ test("profiles keep delivery gates across hosts and opt into teaching independen
 
 test("advice selects host tools independently of the forge and keeps required checks", () => {
     for (const forge of ["azdo", "github"]) {
-        const options = { forge, profile: "quick", description: "Fix a crash" };
+        const options = { forge, profile: "quick", signals: ["bug"] };
         const cliReport = adviseSkills({ ...options, capabilities: { taskWorkers: true, companionSkills: false } });
         assert.equal(cliReport.workerMode, "worktree-task");
         assert.equal(cliReport.teachMode, "off");
@@ -53,7 +53,7 @@ test("advice selects host tools independently of the forge and keeps required ch
         assert.doesNotMatch(JSON.stringify(cliReport), /create_session|porthole|canvas/i);
         const app = adviseSkills({ ...options, capabilities: { createSession: true, companionSkills: true } });
         assert.equal(app.workerMode, "worktree-session");
-        assert.ok(app.ticketPhase.some(item => item.skill.includes("pstack:tdd")));
+        assert.ok(app.ticketPhase.some(item => item.skill === "pstack:diagnosing-bugs"));
         assert.deepEqual(adviseSkills({ ...options, profile: "explore" }).ticketPhase, []);
     }
 });

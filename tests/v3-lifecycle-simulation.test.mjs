@@ -159,7 +159,7 @@ test("diamond joins require both landings on the local release even after squash
         assert.equal(child.targetBranch, parent.branch);
         assert.equal(child.baseSha, parent.headSha);
         const packet = await run("packet", { packetTarget: "ticket", sliceId: id });
-        assert.ok(packet.includes(`\`${parent.branch}\` at \`${parent.headSha}\``));
+        assert.ok(packet.includes(`${parent.branch} at ${parent.headSha}`));
         const worker = implement(tree(id, child.baseSha), id);
         children.push(await json("update_slice", {
             ...guard(child), ...worker, baseSha: child.baseSha, checks, state: "verified", prStatus: "open",
@@ -297,12 +297,16 @@ test("coordinators cannot steal a live old lock, double-book db or exceed two wo
     rmSync(lock);
     const results = await race(cwd, "claim", ["a", "b", "c", "d"].map(id => claim(id)));
     const acquired = results.filter(result => result.record?.acquired).map(result => result.record);
-    assert.deepEqual(ids(acquired), ["a", "c"]);
-    for (const index of [1, 3]) assert.match(results[index].error, /not ready.*(resource|capacity)/);
-    assert.deepEqual(ids((await json("frontier")).inProgress), ["a", "c"]);
-    await json("release", { ...guard(results[0].record), workerStopped: true, reason: "stopped" });
-    assert.equal((await json("claim", claim("b"))).acquired, true);
-    assert.deepEqual(ids((await json("frontier")).inProgress), ["b", "c"]);
+    assert.equal(acquired.length, 2);
+    assert.ok(acquired.filter(item => ["a", "b"].includes(item.sliceId)).length < 2, "db was double-booked");
+    for (const { error } of results.filter(result => result.error)) assert.match(error, /not ready.*(resource|capacity)/);
+    assert.deepEqual(ids((await json("frontier")).inProgress), ids(acquired));
+    const [first] = acquired;
+    await json("release", { ...guard(first), workerStopped: true, reason: "stopped" });
+    const next = ["d", "c", "b", "a"].find(id => !ids(acquired).includes(id) &&
+        !(["a", "b"].includes(id) && ["a", "b"].includes(acquired[1].sliceId)));
+    assert.equal((await json("claim", claim(next))).acquired, true, "a chosen slice must not lose its slot to other ready work");
+    assert.deepEqual(ids((await json("frontier")).inProgress), [acquired[1].sliceId, next].sort());
 });
 
 test("crashes before launch and before attachment preserve reservations across fresh CLI processes", async t => {
@@ -345,11 +349,15 @@ test("each guarded SHA change invalidates the verdict; live drift blocks without
     await ready();
     for (const change of ["base", "head", "both"]) {
         const refs = {};
-        if (change !== "head") refs.baseSha = commit(cwd, `advance base ${change}`);
-        if (change !== "base") {
-            refs.headSha = commit(worker.worktreePath, `advance head ${change}`);
-            git(worker.worktreePath, "push", "origin", worker.branch);
+        if (change !== "base") refs.headSha = commit(worker.worktreePath, `advance head ${change}`);
+        if (change !== "head") {
+            refs.baseSha = commit(cwd, `advance base ${change}`);
+            await assert.rejects(json("update_slice", { ...guard(record), baseSha: refs.baseSha,
+                headSha: refs.headSha ?? record.headSha, checks, state: "verified" }), /not built on/);
+            git(worker.worktreePath, "rebase", record.targetBranch);
+            refs.headSha = git(worker.worktreePath, "rev-parse", "HEAD");
         }
+        git(worker.worktreePath, "push", "--force", "origin", worker.branch);
         const updated = await json("update_slice", { ...guard(record), ...refs });
         const saved = JSON.parse(readFileSync(join(dir, "slices", "a.json"), "utf8"));
         for (const result of [updated, saved]) {
@@ -460,7 +468,6 @@ test("ADO stacked PR guidance targets the parent then release", async t => {
     assert.equal((await json("json")).baseBranch, "release");
     const advice = JSON.parse(await dispatchAdviseTool({ slug }, cwd));
     assert.equal(advice.forge, "azdo");
-    assert.match(advice.forgeNotes, /retarget/i);
     const { trackerPath } = await json("init_tracker_docs");
     const tracker = readFileSync(trackerPath, "utf8");
     assert.match(tracker, /--target-branch <lower-branch>/);

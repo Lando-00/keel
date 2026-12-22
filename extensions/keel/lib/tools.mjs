@@ -34,12 +34,20 @@ import {
     recordWorkerEvidence,
     releaseSlice,
     reserveLearnSession,
+    resolveGoal,
     resumeWorkstream,
     setPrStrategy,
     switchWorkstream,
     updateSliceStatus,
 } from "./store.mjs";
+import { beginSlice, startWorker } from "./flow.mjs";
 import { auditWorktrees, ensureWorktree, listWorktrees, removeWorktree } from "./worktree.mjs";
+
+// Plugin discovery starts two processes, so only look when a ticket names a skill or risk.
+async function inventoryFor(slices, cwd) {
+    return Array.isArray(slices) && slices.some(s => s.recommendedSkills?.length || s.signals?.length)
+        ? discoverCompanions(cwd) : undefined;
+}
 
 export async function dispatchWorkstreamTool(args = {}, cwd = process.cwd(), adapter) {
     const action = args.action || "status";
@@ -52,8 +60,21 @@ export async function dispatchWorkstreamTool(args = {}, cwd = process.cwd(), ada
                 ref: args.ref,
                 baseBranch: args.baseBranch,
             });
-            return formatWorkstreamSummary(ws);
+            if (!args.slices?.length) return formatWorkstreamSummary(ws);
+            const { slug, title, ref, ...plan } = args;
+            return formatWorkstreamSummary(await setPrStrategy({
+                strategy: args.slices.length === 1 ? "single-surgical" : "tracer-slices", rationale: ws.title,
+                ...plan, slug: ws.slug, cwd, inventory: await inventoryFor(args.slices, cwd),
+            }));
         }
+        case "begin":
+            return JSON.stringify(await beginSlice({ cwd, slug: args.slug, sliceId: args.sliceId, checkout: args.checkout,
+                externalObservations: args.externalObservations, adapter }), null, 2);
+        case "start":
+            return startWorker({ cwd: args.worktreePath ?? cwd, attemptId: args.attemptId, sessionId: args.sessionId });
+        case "check":
+        case "done":
+            throw new Error(`Run '${action}' from the ticket's checkout with the Keel command in the ticket, so your normal command approval applies.`);
         case "status": {
             const ws = await getWorkstream({ cwd, slug: args.slug });
             if (!ws?.strategy?.slices?.length) return formatWorkstreamSummary(ws);
@@ -112,10 +133,7 @@ export async function dispatchWorkstreamTool(args = {}, cwd = process.cwd(), ada
             return formatWorkstreamSummary(ws);
         }
         case "set_strategy": {
-            const inventory = Array.isArray(args.slices) && args.slices.length
-                ? await discoverCompanions(cwd)
-                : undefined;
-            const ws = await setPrStrategy({ ...args, cwd, inventory });
+            const ws = await setPrStrategy({ ...args, cwd, inventory: await inventoryFor(args.slices, cwd) });
             return formatWorkstreamSummary(ws);
         }
         case "frontier": {
@@ -135,6 +153,11 @@ export async function dispatchWorkstreamTool(args = {}, cwd = process.cwd(), ada
             return JSON.stringify(await recordSchedule({ ...args, cwd }), null, 2);
         case "audit":
         case "resume": {
+            if (action === "resume" && args.goal && !args.slug) {
+                const goal = await resolveGoal({ cwd, text: args.goal });
+                if (!goal.slug) return JSON.stringify({ needsChoice: true, choices: goal.choices }, null, 2);
+                args = { ...args, slug: goal.slug };
+            }
             const result = await resumeWorkstream({ ...args, action, cwd, adapter });
             if (args.format !== "text") return JSON.stringify(result, null, 2);
             if (result.brief) {
@@ -145,6 +168,7 @@ export async function dispatchWorkstreamTool(args = {}, cwd = process.cwd(), ada
                 ...result.evidenceGaps.map(gap => `${gap.sliceId ?? "workstream"}: ${gap.reason}`),
                 ...result.held.map(h => `${h.sliceId}: held (${h.deliveryStatus ?? "unknown"})`),
                 ...result.parked.map(p => `${p.sliceId}: parked (${p.reason})`),
+                ...(result.selfReported ?? []).map(id => `${id}: checks were reported by the worker, not seen by Keel`),
             ].join("\n");
         }
         case "amend_ownership":
@@ -209,19 +233,6 @@ export async function dispatchWorkstreamTool(args = {}, cwd = process.cwd(), ada
     }
 }
 
-function synthesizeAdviseTextFromWorkstream(ws) {
-    const lines = [ws.title];
-    for (const fact of ws.empiricalFacts || []) lines.push(fact.claim);
-    for (const dec of ws.decisions || []) {
-        lines.push(`${dec.topic}: ${dec.decision}. ${dec.rationale}`);
-    }
-    for (const seam of ws.agreedSeams || []) lines.push(seam);
-    for (const q of ws.openQuestions || []) {
-        if (q.status === "open") lines.push(q.question);
-    }
-    return lines.filter(Boolean).join("\n");
-}
-
 async function resolveAdviseSource(args = {}, cwd = process.cwd()) {
     const explicitDescription = typeof args.description === "string" ? args.description.trim() : "";
     const ws = args.slug || !explicitDescription ? await getWorkstream({ cwd, slug: args.slug }) : null;
@@ -232,9 +243,6 @@ async function resolveAdviseSource(args = {}, cwd = process.cwd()) {
         );
     }
 
-    const description = [explicitDescription, ws ? synthesizeAdviseTextFromWorkstream(ws) : ""]
-        .filter(Boolean)
-        .join("\n");
     const signals = Array.isArray(args.signals) ? [...args.signals] : [];
     const hasOpenProductQuestion = (ws?.openQuestions || []).some(
         (q) => q.status === "open" && q.kind === "product",
@@ -245,7 +253,6 @@ async function resolveAdviseSource(args = {}, cwd = process.cwd()) {
 
     const policy = ws?.strategy ?? readDefaults();
     return {
-        description,
         signals,
         workstream: ws?.slug,
         profile: args.profile ?? policy.profile,
@@ -259,7 +266,6 @@ export async function dispatchAdviseTool(args = {}, cwd = process.cwd()) {
         resolveAdviseSource(args, cwd),
     ]);
     const options = {
-        description: source.description,
         signals: source.signals,
         forge: forgeInfo.forge,
         stage: args.stage || "both",
@@ -324,33 +330,14 @@ export async function runAdviseCommand(session, rawArgs = "", cwd = process.cwd(
         }
     }
 
-    await session.log("keel: running Stage 3 skill and PR-strategy advisor...", {
-        ephemeral: true,
-    });
-
-    const prompt = precomputed
-        ? [
-              "Run Keel Stage 3 skill and PR-strategy advisor for this conversation.",
-              cleanedDescription ? `Requested goal: ${cleanedDescription}` : "Use the selected workstream.",
-              "",
-              "Precomputed advisor baseline:",
-              "```text",
-              precomputed,
-              "```",
-              "",
-              "1. Load `keel_workstream` and `keel_advise_skills` via `tool_search_tool` when needed.",
-              "2. Check recommendations against actual session capabilities. Never invoke user-only skills. Prefer direct handling for small, clear edits.",
-              "3. Explain the choices, skipped checks and any missing capabilities. For substantial work include the PR strategy and proposed slice count.",
-              "4. Advice only. Do not change the workstream, call `set_strategy` or launch workers.",
-          ].join("\n")
-        : [
-              "Run Keel Stage 3 skill and PR-strategy advisor from this conversation's context.",
-              "",
-              "1. Load `keel_workstream` and `keel_advise_skills` via `tool_search_tool`.",
-              "2. Call `keel_advise_skills` with the goal from this chat and actual host capabilities. Do not open or change a workstream.",
-              "3. Explain the recommended approach and skips. Use direct handling for small tasks. Never invoke user-only skills or launch workers.",
-          ].join("\n");
-
+    await session.log("keel: choosing an approach...", { ephemeral: true });
+    const prompt = [
+        "Recommend an approach for this goal. Advice only: do not change the workstream or launch workers.",
+        cleanedDescription ? `Goal: ${cleanedDescription}` : precomputed ? "Goal: the selected workstream." : "Goal: take it from this chat.",
+        ...(precomputed ? ["", precomputed, ""] : []),
+        "If you can name a real risk in this work, call `keel_advise_skills` with it (load the tool with `tool_search_tool`). Otherwise recommend no extra skills.",
+        "Say plainly when the work is small enough to do directly, without Keel.",
+    ].join("\n");
     await session.send({ prompt });
     return { mode: "send", precomputed: Boolean(precomputed) };
 }

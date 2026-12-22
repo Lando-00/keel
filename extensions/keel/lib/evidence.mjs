@@ -62,6 +62,29 @@ async function collectFiles(cwd, globs, paths, prefix = "") {
     }
 }
 
+// Staging or committing the tested content is not drift. A staged entry that matches
+// neither the base nor the working file would commit something nobody tested.
+async function addStagedDrift(cwd, manifest, base, index) {
+    const suspects = [];
+    for (const entry of manifest) {
+        const before = base.get(entry.path);
+        const staged = index.get(entry.path);
+        if (!staged) {
+            if (before && !entry.missing) entry.staged = "deleted";
+        } else if (staged.mode !== before?.mode || staged.oid !== before?.oid) {
+            entry.staged = `${staged.mode}:${staged.oid}`;
+            const plainMode = staged.mode === (before?.mode ?? "100644");
+            if (entry.hash && plainMode && !entry.path.includes("\n")) suspects.push([entry, staged.oid]);
+        }
+    }
+    if (!suspects.length) return;
+    const result = await runCommand("git", ["hash-object", "--stdin-paths"],
+        { cwd, input: suspects.map(([entry]) => `${entry.path}\n`).join("") });
+    const oids = result.stdout.trim().split(/\r?\n/);
+    if (!result.ok || oids.length !== suspects.length) throw new Error("Cannot compare staged files with the checkout.");
+    suspects.forEach(([entry, oid], i) => { if (oids[i] === oid) delete entry.staged; });
+}
+
 export async function fingerprintLocal({ cwd, slice, baseSha }) {
     if (!cwd || !isValidGitOid(baseSha) || baseSha !== baseSha.trim()) throw new Error("Missing checkout or invalid base SHA.");
     const { files = [], requiredInputs = [], ownedGlobs = [] } = slice;
@@ -71,39 +94,48 @@ export async function fingerprintLocal({ cwd, slice, baseSha }) {
         requiredInputs: requiredInputs.map(relativePath).sort(),
         ownedGlobs: ownedGlobs.map(relativePath).sort(),
     };
-    const [base, staged] = await Promise.all([
-        gitPaths(cwd, "ls-tree", "-r", "--name-only", "-z", baseSha),
+    const [baseLines, staged] = await Promise.all([
+        gitPaths(cwd, "ls-tree", "-r", "-z", baseSha),
         gitPaths(cwd, "ls-files", "--stage", "-z"),
     ]);
-    const modes = new Map();
+    const base = new Map();
+    for (const line of baseLines) {
+        const tab = line.indexOf("\t");
+        const [mode, , oid] = line.slice(0, tab).split(" ");
+        base.set(line.slice(tab + 1), { mode, oid });
+    }
+    const index = new Map();
     for (const line of staged) {
         const tab = line.indexOf("\t");
-        const [mode, , stage] = line.slice(0, tab).split(" ");
-        modes.set(line.slice(tab + 1), stage === "0" ? mode : "conflict");
+        const [mode, oid, stage] = line.slice(0, tab).split(" ");
+        index.set(line.slice(tab + 1), stage === "0" ? { mode, oid } : "conflict");
     }
     // Git for Windows can enumerate untracked files through junctions. Walk glob roots without following links.
-    const candidates = new Set([...base, ...modes.keys(), ...scope.files, ...scope.requiredInputs]);
+    const candidates = new Set([...base.keys(), ...index.keys(), ...scope.files, ...scope.requiredInputs]);
     await collectFiles(cwd, scope.ownedGlobs.map(glob => glob.split("/")), candidates);
     const paths = [...candidates].sort();
     const outside = new Set(pathsOutsideFence({ files: [...scope.files, ...scope.requiredInputs], ownedGlobs }, paths));
     const manifest = [];
     for (const path of paths) {
         if (outside.has(path)) continue;
-        const indexMode = modes.get(path) ?? null;
-        if (indexMode === "conflict") throw new Error(`Unresolved conflict in '${path}'.`);
-        manifest.push({ ...await snapshot(cwd, path), indexMode });
+        if (index.get(path) === "conflict") throw new Error(`Unresolved conflict in '${path}'.`);
+        manifest.push(await snapshot(cwd, path));
     }
+    await addStagedDrift(cwd, manifest, base, index);
     return { digest: hash(JSON.stringify({ baseSha, scope, manifest })), manifest };
 }
 
-export async function localEvidence({ cwd, slice, baseSha, attemptId, proof, previous }) {
+const receiptRoot = (cwd, storeDir, evidenceRoot) => evidenceRoot === "keel" ? storeDir : cwd;
+
+export async function localEvidence({ cwd, storeDir, slice, baseSha, attemptId, proof, previous }) {
     const { noPush, checks, review, outcome, evidencePath } = proof;
     if (slice.noPush !== true || noPush !== true || !text(attemptId) || !text(review) || !text(outcome) ||
         checks?.testsPassed !== true || checks.codeReviewClean !== true || checks.fenceClean === false ||
         checks.staleAfterRebase || checks.carveAuditClean === false || (slice.carveRequired && checks.carveAuditClean !== true)) {
         throw new Error("Local completion requires a no-push slice, attempt, outcome, passing checks and review.");
     }
-    const receipt = await snapshot(cwd, relativePath(evidencePath));
+    const evidenceRoot = proof.evidenceRoot === "keel" && storeDir ? "keel" : "checkout";
+    const receipt = await snapshot(receiptRoot(cwd, storeDir, evidenceRoot), relativePath(evidencePath));
     if (!receipt.size) throw new Error("Expected a nonempty regular evidence file.");
     const { digest } = await fingerprintLocal({ cwd, slice, baseSha });
     if (proof.digest !== undefined && proof.digest !== digest) throw new Error("Stale local source digest.");
@@ -114,6 +146,7 @@ export async function localEvidence({ cwd, slice, baseSha, attemptId, proof, pre
         status: "current", attemptId, baseSha, digest, noPush, outcome, review,
         checks: { testsPassed: true, codeReviewClean: true, carveAuditClean: checks.carveAuditClean === true ? true : null },
         evidencePath: receipt.path, evidenceDigest: receipt.hash,
+        ...(evidenceRoot === "keel" ? { evidenceRoot } : {}),
     };
 }
 
@@ -125,12 +158,12 @@ function currentProof(record) {
         !record.checks.staleAfterRebase && record.checks.fenceClean !== false && record.checks.carveAuditClean !== false;
 }
 
-export async function localEvidenceStatus({ cwd, slice, baseSha, attemptId, localCompletion }) {
+export async function localEvidenceStatus({ cwd, storeDir, slice, baseSha, attemptId, localCompletion }) {
     if (!localCompletion) return "pending";
     if (!currentProof(localCompletion) || localCompletion.attemptId !== attemptId ||
         localCompletion.baseSha !== baseSha || slice.noPush !== true ||
         (slice.carveRequired && !localCompletion.checks.carveAuditClean)) return "stale";
-    const receipt = await snapshot(cwd, relativePath(localCompletion.evidencePath));
+    const receipt = await snapshot(receiptRoot(cwd, storeDir, localCompletion.evidenceRoot), relativePath(localCompletion.evidencePath));
     if (!receipt.size || receipt.hash !== localCompletion.evidenceDigest) return "stale";
     const { digest } = await fingerprintLocal({ cwd, slice, baseSha });
     return digest === localCompletion.digest ? "current" : "stale";

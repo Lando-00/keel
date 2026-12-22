@@ -62,7 +62,7 @@ test("standalone typo advice avoids orchestration but an existing ticket keeps i
     await runAdviseCommand({ log() {}, send: ({ prompt }) => prompts.push(prompt) }, args.description, cwd);
     assert.match(prompts[0], /Fix typo in button label/);
     const { slug } = await openWorkstream({ cwd, title: "Button label" });
-    assert.match(await dispatchAdviseTool({ ...args, slug }, cwd), /Gates:.*claim/);
+    assert.ok(JSON.parse(await dispatchAdviseTool({ slug }, cwd)).gates.includes("claim"));
 });
 
 test("resume reconciles the named workstream without switching selection or claiming work", async t => {
@@ -70,7 +70,7 @@ test("resume reconciles the named workstream without switching selection or clai
     const git = (...args) => execFileSync("git", args, { cwd, stdio: "pipe" });
     git("init", "-b", "release");
     git("-c", "user.email=test@example.com", "-c", "user.name=Keel", "commit", "--allow-empty", "-m", "start");
-    await assert.rejects(run("resume", "unknown"), /Select a workstream/);
+    await run("resume", "unknown");
     assert.equal(messages.length, 0);
     const first = await openWorkstream({ cwd, title: "First", baseBranch: "release" });
     const second = await openWorkstream({ cwd, title: "Second", baseBranch: "release" });

@@ -170,6 +170,15 @@ function unpark(record, active, evidence) {
     }
 }
 
+// The stopped worker's branch and checkout stay on disk. The next attempt gets its own.
+function retireAttempt(next) {
+    const { branch, worktreePath, childSessionId, headSha } = next;
+    next.attempt = { ...next.attempt, left: { branch, worktreePath, childSessionId, headSha } };
+    Object.assign(next, { implementation: "planned", branch: null, worktreePath: null, childSessionId: null,
+        headSha: null, baseSha: null, targetBranch: null, verification: "pending",
+        checks: { verifiedTargetBranch: null, fenceClean: null } });
+}
+
 export function transition(record, event, evidence = {}) {
     const next = normalizeRecord(record);
     const { type, attemptId, expectedRevision } = event;
@@ -297,6 +306,7 @@ export function transition(record, event, evidence = {}) {
             }
             next.implementation = !next.parked && evidence.spawnFailed && !next.childSessionId && !next.branch &&
                 !next.worktreePath && !next.headSha && next.pr === "none" ? "planned" : "blocked";
+            if (evidence.workerStopped === true && !next.parked && next.pr === "none") retireAttempt(next);
             break;
         case "update":
             if (event.checks) verify(next, event, evidence, drift);

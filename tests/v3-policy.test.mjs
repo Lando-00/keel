@@ -69,9 +69,10 @@ test("one acquisition, replay without spawn, guarded attachment and recovery", (
     const resumed = step(blocked, "resume");
     assert.equal(resumed.state, "in_progress");
     const stopped = step(resumed, "release", {}, { ...live, workerStopped: true });
-    assert.equal(stopped.state, "blocked");
-    assert.equal(stopped.branch, "topic");
+    assert.equal(stopped.state, "planned");
+    assert.equal(stopped.attempt.left.branch, "topic");
     assert.equal(stopped.attempt.releasedAt, live.now);
+    assert.equal(step(stopped, "claim", { attemptId: "three" }).acquired, true);
 });
 
 test("worker finish, PR lifecycle and landing are independent", () => {

@@ -11,8 +11,8 @@ function inventory(...ids) {
     };
 }
 
-const regression = "pstack:tdd";
-const feature = "mattpocock-skills:tdd";
+const preferred = "pstack:diagnosing-bugs";
+const fallback = "mattpocock-skills:diagnosing-bugs";
 
 test("doctor distinguishes unavailable discovery from known missing and disabled plugins", () => {
     const text = formatDoctorReport({
@@ -35,78 +35,48 @@ test("doctor distinguishes unavailable discovery from known missing and disabled
     assert.match(text, /model sheet: unknown/);
 });
 
-test("one TDD method per ticket, selected by intent rather than inventory order", () => {
-    for (const [description, preferred, fallback] of [
-        ["Fix regression", regression, feature],
-        ["Add invoice exports", feature, regression],
-    ]) {
-        const options = { description, stage: "ticket" };
-        const both = adviseSkills({ ...options, inventory: inventory(fallback, preferred, preferred) });
-        assert.deepEqual(both.ticketPhase.map(item => item.skill), [preferred]);
-        const only = adviseSkills({ ...options, inventory: inventory(fallback) });
-        assert.deepEqual(only.ticketPhase.map(item => item.skill), [fallback]);
-        assert.match(formatAdvisorReport(only), /fallback/i);
-    }
+const ids = phase => phase.map(item => item.skill);
+
+test("one method per risk, taken from whichever provider is available", () => {
+    const options = { signals: ["bug"], stage: "ticket" };
+    assert.deepEqual(ids(adviseSkills({ ...options, inventory: inventory(fallback, preferred) }).ticketPhase), [preferred]);
+    assert.deepEqual(ids(adviseSkills({ ...options, inventory: inventory(fallback) }).ticketPhase), [fallback]);
 });
 
-test("skill and plugin eligibility apply to every phase and heavy gate", () => {
-    const input = inventory(regression, feature, "pstack:how", "pstack:thermos", "pstack:interrogate");
-    input.skills[1].userOnly = true;
-    input.skills[2].enabled = false;
-    input.skills[3].userOnly = true;
-    input.skills[4].enabled = false;
+test("unavailable, disabled and user-only skills are explained, never recommended", () => {
+    const input = inventory(preferred, "pstack:thermos");
+    input.skills[0].userOnly = true;
+    input.skills[1].enabled = false;
     input.warnings.push("Incomplete inventory");
-    const options = { description: "Add retry queue", inventory: input };
-    const report = adviseSkills(options);
-    assert.deepEqual(report.specPhase, []);
-    assert.deepEqual(report.ticketPhase.map(item => item.skill), [regression]);
-    assert.deepEqual(report.optInHeavyGates, []);
-    const text = formatAdvisorReport(report);
-    assert.match(text, /user-only/i);
-    assert.match(text, /disabled/i);
-    assert.match(text, /Incomplete inventory/);
+    const report = adviseSkills({ signals: ["bug", "security-or-auth"], inventory: input });
+    assert.deepEqual([...report.specPhase, ...report.ticketPhase, ...report.optInHeavyGates], []);
+    assert.match(formatAdvisorReport(report), /user-only[\s\S]*Incomplete inventory/);
     for (const plugin of [{ installed: false }, { enabled: false }, null]) {
-        const snapshot = inventory(regression);
+        const snapshot = inventory(preferred);
         if (plugin) Object.assign(snapshot.plugins[0], plugin);
         else snapshot.plugins.shift();
-        assert.deepEqual(adviseSkills({ ...options, inventory: snapshot }).ticketPhase, []);
+        assert.deepEqual(adviseSkills({ signals: ["bug"], inventory: snapshot }).ticketPhase, []);
     }
 });
 
-test("Keel guidance and required gates survive missing or overridden companions", () => {
+test("required gates survive missing companions and open product choices stay visible", () => {
     const options = { signals: ["ambiguous-product", "concurrency"], profile: "full" };
     for (const report of [
         adviseSkills({ ...options, inventory: { plugins: [], skills: [], warnings: [] } }),
-        adviseSkills({ ...options, inventory: inventory(feature, "pstack:thermos"), capabilities: { companionSkills: false } }),
+        adviseSkills({ ...options, capabilities: { companionSkills: false } }),
     ]) {
         assert.deepEqual(report.gates, adviseSkills(options).gates);
         assert.deepEqual([...report.specPhase, ...report.ticketPhase, ...report.optInHeavyGates], []);
-        assert.match(formatAdvisorReport(report), /\/keel-grill auto/);
+        assert.match(formatAdvisorReport(report), /product choice with the user/);
     }
 });
 
-test("a typo stays direct even when it mentions a UI or bug keyword", () => {
-    const report = adviseSkills({ description: "Fix typo in button label", inventory: inventory(regression, "pstack:how") });
-    assert.equal(report.suggestedStrategy, "single-surgical");
-    assert.deepEqual([...report.specPhase, ...report.ticketPhase, ...report.optInHeavyGates], []);
-    assert.match(formatAdvisorReport(report), /direct/i);
-});
-
-test("a one-line crash fix still needs a regression test when only cleanup is installed", () => {
-    const report = adviseSkills({
-        description: "Fix crash on button click with a one-line change",
-        inventory: inventory("pstack:deslop"),
-    });
-    assert.equal(report.direct, false);
-    assert.match(formatAdvisorReport(report), /add a regression test/i);
-});
-
-test("optional reviews show costs without entering the worker skill list", () => {
-    const options = { description: "Fix retry race", inventory: inventory("pstack:thermos", regression) };
+test("costly reviews stay optional and show their cost", () => {
+    const options = { signals: ["bug", "concurrency"], inventory: inventory("pstack:thermos", preferred) };
     const report = adviseSkills(options);
-    assert.deepEqual(report.ticketPhase.map(item => item.skill), [regression]);
-    assert.deepEqual(report.optInHeavyGates.map(item => item.skill), ["pstack:thermos"]);
-    assert.match(formatAdvisorReport(report), /cost:.*review/i);
+    assert.deepEqual(ids(report.ticketPhase), [preferred]);
+    assert.deepEqual(ids(report.optInHeavyGates), ["pstack:thermos"]);
+    assert.match(formatAdvisorReport(report), /Cost: Two extra review agents/);
     assert.deepEqual(adviseSkills({ ...options, stage: "spec" }).optInHeavyGates, []);
     assert.deepEqual(adviseSkills({ ...options, profile: "explore" }).ticketPhase, []);
 });

@@ -1,91 +1,111 @@
 #!/usr/bin/env node
-// Headless CLI adapter over extensions/keel/lib/tools.mjs for subagents,
-// non-SDK scripts, and automated verification.
+// Command line for workers, scripts and automated checks.
 
 import { parseArgs } from "node:util";
+import { checkWork, describeCheck, finishWork } from "../extensions/keel/lib/flow.mjs";
 import { loadedAdapter } from "../extensions/keel/lib/provenance.mjs";
-
 import {
-    dispatchAdviseTool,
-    dispatchCarveTool,
-    dispatchWorkstreamTool,
-    dispatchWorktreeTool,
+    dispatchAdviseTool, dispatchCarveTool, dispatchWorkstreamTool, dispatchWorktreeTool,
 } from "../extensions/keel/lib/tools.mjs";
 
-const { values, positionals } = parseArgs({
-    allowPositionals: true,
-    options: {
-        cwd: { type: "string" },
-        json: { type: "string" },
-        action: { type: "string", multiple: true },
-        slug: { type: "string" },
-        ref: { type: "string" },
-        title: { type: "string" },
-        branch: { type: "string" },
-        base: { type: "string" },
-        spike: { type: "string" },
-        slice: { type: "string" },
-        mode: { type: "string" },
-        "launch-mode": { type: "string" },
-        head: { type: "string" },
-        force: { type: "boolean", default: false },
-    },
-});
+const USAGE = `Keel commands
+  begin [workstream] [--slice <ticket>] [--host]   Reserve the next ticket and prepare its checkout
+  start <attempt> [--session <id>]                 Link the checkout you are in to a ticket
+  check -- <command>                               Run a check here and record the result
+  done --summary <text> --review <text> [-- <command>]   Finish the ticket in this checkout
+  workitem <action> [workstream] [--json <object>]  Any other workstream action
+  worktree | carve | advise | doctor`;
 
-const domain = positionals[0] || "doctor";
-const cwd = values.cwd || process.cwd();
-const payload = values.json ? JSON.parse(values.json) : {};
+const options = {
+    cwd: { type: "string" }, json: { type: "string" }, action: { type: "string", multiple: true },
+    slug: { type: "string" }, ref: { type: "string" }, title: { type: "string" }, branch: { type: "string" },
+    base: { type: "string" }, spike: { type: "string" }, slice: { type: "string" }, mode: { type: "string" },
+    "launch-mode": { type: "string" }, head: { type: "string" }, force: { type: "boolean", default: false },
+    host: { type: "boolean", default: false }, attempt: { type: "string" }, revision: { type: "string" },
+    session: { type: "string" }, summary: { type: "string" }, review: { type: "string" }, limits: { type: "string" },
+    timeout: { type: "string" }, help: { type: "boolean", short: "h", default: false },
+};
 
-if (values.slug) payload.slug = values.slug;
-if (values.ref) payload.ref = values.ref;
-if (values.title) payload.title = values.title;
-if (values.branch) payload.branch = values.branch;
-if (values.base) payload.baseRef = values.base;
-if (values.spike) payload.spikeRef = values.spike;
-if (values.slice) payload.sliceId = values.slice;
-if (values.mode) payload.mode = values.mode;
-if (values["launch-mode"] !== undefined) payload.launchMode = values["launch-mode"];
-if (values.head) payload.headRef = values.head;
-if (values.force) payload.force = true;
+function readArguments() {
+    const raw = process.argv.slice(2);
+    const split = raw.indexOf("--");
+    const command = split < 0 ? undefined : raw.slice(split + 1);
+    let parsed;
+    try {
+        parsed = parseArgs({ args: split < 0 ? raw : raw.slice(0, split), allowPositionals: true, options });
+    } catch (error) {
+        const flag = /'(-[^' ]+)/.exec(error.message)?.[1];
+        throw new Error(flag ? `Unknown or incomplete option '${flag}'. Pass other fields with --json '{"field":"value"}'.` : error.message);
+    }
+    let payload = {};
+    if (parsed.values.json) {
+        try {
+            payload = JSON.parse(parsed.values.json);
+        } catch (error) {
+            throw new Error(`--json is not valid JSON (${error.message}). Example: --json '{"sliceId":"login"}'`);
+        }
+    }
+    return { ...parsed, payload, command };
+}
+
+async function main() {
+    const { values, positionals, payload, command } = readArguments();
+    const cwd = values.cwd || process.cwd();
+    const domain = positionals[0] || (values.help ? "help" : "doctor");
+    const timeoutMs = values.timeout ? Number(values.timeout) * 1000 : undefined;
+    if (timeoutMs !== undefined && !(timeoutMs > 0)) throw new Error("--timeout expects seconds, for example --timeout 600.");
+    if (values.help || domain === "help") return USAGE;
+
+    if (domain === "check") {
+        const check = await checkWork({ cwd, argv: command, timeoutMs });
+        if (!check.passed) process.exitCode = 1;
+        return describeCheck(check);
+    }
+    if (domain === "done") {
+        const result = await finishWork({ cwd, summary: values.summary, review: values.review, limits: values.limits, argv: command, timeoutMs });
+        if (!result.finished) process.exitCode = 1;
+        return result.message;
+    }
+
+    const fields = { slug: "slug", ref: "ref", title: "title", branch: "branch", spike: "spikeRef", slice: "sliceId",
+        mode: "mode", "launch-mode": "launchMode", head: "headRef", attempt: "attemptId", session: "sessionId" };
+    for (const [flag, field] of Object.entries(fields)) if (values[flag] !== undefined) payload[field] = values[flag];
+    if (values.revision !== undefined) payload.expectedRevision = Number(values.revision);
+    if (values.force) payload.force = true;
+    const adapter = loadedAdapter("cli", dispatchWorkstreamTool);
+
+    if (domain === "begin") {
+        if (positionals[1]) payload.slug = positionals[1];
+        return dispatchWorkstreamTool({ ...payload, action: "begin", ...(values.host ? { checkout: "host" } : {}) }, cwd, adapter);
+    }
+    if (domain === "start") {
+        return dispatchWorkstreamTool({ ...payload, action: "start", attemptId: positionals[1] ?? payload.attemptId }, cwd, adapter);
+    }
+    if (domain === "doctor") return dispatchWorkstreamTool({ action: "doctor" }, cwd);
+    if (domain === "workstream" || domain === "workitem") {
+        if (values.base) payload.baseBranch = values.base;
+        const actions = new Set([...(values.action ?? []), payload.action, positionals[1]].filter(value => value !== undefined));
+        if (actions.size > 1) throw new Error("Conflicting actions in arguments or JSON.");
+        if (actions.size) payload.action = [...actions][0];
+        if (positionals[2]) {
+            if (positionals.length > 3 || (payload.slug && payload.slug !== positionals[2])) {
+                throw new Error("Expected workitem <action> [slug] with one workstream slug.");
+            }
+            payload.slug = positionals[2];
+        }
+        return dispatchWorkstreamTool(payload, cwd, adapter);
+    }
+    if (values.base) payload.baseRef = values.base;
+    if (domain === "worktree" || domain === "wt") return dispatchWorktreeTool(payload, cwd);
+    if (domain === "carve") return dispatchCarveTool(payload, cwd);
+    if (domain === "advise") {
+        return dispatchAdviseTool({ format: "text", ...payload, description: positionals.slice(1).join(" ").trim() || payload.description || undefined }, cwd);
+    }
+    throw new Error(`Unknown command '${domain}'.\n${USAGE}`);
+}
 
 try {
-    let output;
-    const workitem = domain === "workstream" || domain === "workitem";
-    const actions = new Set(values.action);
-    if (payload.action !== undefined) actions.add(payload.action);
-    if (workitem && positionals[1]) actions.add(positionals[1]);
-    if (actions.size > 1) throw new Error("Conflicting actions in arguments or JSON.");
-    if (actions.size) payload.action = [...actions][0];
-    if (workitem && positionals[2]) {
-        if (positionals.length > 3 || (payload.slug && payload.slug !== positionals[2])) {
-            throw new Error("Expected workitem <action> [slug] with one workstream slug.");
-        }
-        payload.slug = positionals[2];
-    }
-    if (domain === "doctor") {
-        output = await dispatchWorkstreamTool({ action: "doctor" }, cwd);
-    } else if (workitem) {
-        output = await dispatchWorkstreamTool(payload, cwd, loadedAdapter("cli", dispatchWorkstreamTool));
-    } else if (domain === "worktree" || domain === "wt") {
-        output = await dispatchWorktreeTool(payload, cwd);
-    } else if (domain === "advise") {
-        const cliDescription = positionals.slice(1).join(" ").trim();
-        output = await dispatchAdviseTool(
-            {
-                format: "text",
-                ...payload,
-                description: cliDescription || payload.description || undefined,
-            },
-            cwd,
-        );
-    } else if (domain === "carve") {
-        output = await dispatchCarveTool(payload, cwd);
-    } else {
-        throw new Error(
-            `Unknown command '${domain}'. Expected: doctor | workstream | worktree | advise | carve.`,
-        );
-    }
-    process.stdout.write(`${output}\n`);
+    process.stdout.write(`${await main()}\n`);
 } catch (err) {
     process.stderr.write(`keel-cli error: ${err.message}\n`);
     process.exitCode = 1;

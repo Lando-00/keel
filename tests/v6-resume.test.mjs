@@ -131,7 +131,7 @@ test("rebuilding the brief after acknowledgement keeps the same identity and omi
     const input = snapshot();
     const before = planResume(input);
     const brief = renderResume(input);
-    for (const value of ["invoices", "D1", "Await approval", baseSha, "original", "claim b"]) {
+    for (const value of ["invoices", "D1", "Await approval", baseSha, "original", "begin b"]) {
         assert.ok(brief.includes(value), value);
     }
     assert.doesNotMatch(brief, /private/);

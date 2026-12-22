@@ -57,6 +57,11 @@ export function formatWorkstreamSummary(ws, frontier, report) {
         }
     }
     if (report?.findings.length) lines.push(formatReconcileReport(report));
+    if (frontier?.ready?.length) lines.push(`  Next: begin ${frontier.ready.map(item => item.sliceId).join(" or ")}`);
+    const unchecked = (ws.strategy?.slices ?? []).filter(s => !s.verificationCmds?.length && !ws.sliceRecords?.[s.sliceId]?.attempt);
+    if (unchecked.length && ws.strategy.profile !== "explore") {
+        lines.push(`  No exact check for: ${unchecked.map(s => s.sliceId).join(", ")}. Add verificationCmds so Keel can confirm the right test ran.`);
+    }
 
     return lines.join("\n");
 }
@@ -174,43 +179,13 @@ export function formatDoctorReport(report) {
 }
 
 export function formatAdvisorReport(report) {
-    if (report.direct && !report.workstream) {
-        return "Work directly and verify the edit. This small change needs no new workstream or extra workers.";
-    }
-    const headerParts = [];
-    if (report.workstream) headerParts.push(`workstream: ${report.workstream}`);
-    headerParts.push(`forge: ${report.forge} | suggested PR strategy: ${report.suggestedStrategy}`);
-    const lines = [
-        `keel skill advisor (${headerParts.join(", ")})`,
-        `  Profile: ${report.profile} | Workers: ${report.workerMode} | Learn: ${report.teachMode}`,
-        `  Gates: ${report.gates.join(", ")}`,
-        `  Signals: ${report.detectedSignals.join(", ") || "none"}`,
-        `  Forge note: ${report.forgeNotes}`,
-    ];
-    if (report.unavailable.length) lines.push(`  Unavailable: ${report.unavailable.join(", ")}`);
-    for (const warning of report.warnings ?? []) lines.push(`  Inventory warning: ${warning}`);
-    for (const step of report.leanAutopilotChecklist) lines.push(`  - ${step}`);
-    if (report.specPhase?.length) {
-        lines.push("  Spec-Creation Skills:");
-        for (const item of report.specPhase) {
-            lines.push(`    - ${item.skill} [${item.source}]: ${item.why}`);
-        }
-    }
-    if (report.ticketPhase?.length) {
-        lines.push("  Per-Ticket Execution Skills (stamp into child kickoffs):");
-        for (const item of report.ticketPhase) {
-            lines.push(`    - ${item.skill} [${item.source}]: ${item.why}`);
-        }
-    }
-    if (report.optInHeavyGates?.length) {
-        lines.push("  Selective High-Rigor Gates (opt-in only where signal applies):");
-        for (const g of report.optInHeavyGates) {
-            lines.push(`    - ${g.skill} (${g.when}): ${g.why} Cost: ${g.cost}`);
-        }
-    }
-    if (report.skippedMethods?.length) {
-        lines.push("  Skipped methods:");
-        for (const item of report.skippedMethods) lines.push(`    - ${item.skill}: ${item.why}`);
-    }
+    const lines = [`Plan: ${report.suggestedStrategy}${report.workstream ? ` for ${report.workstream}` : ""}`];
+    const risks = report.detectedSignals.join(", ");
+    if (risks) lines.push(`Risks: ${risks}`);
+    for (const item of report.specPhase) lines.push(`Before planning: ${item.skill}. ${item.why}`);
+    for (const item of report.ticketPhase) lines.push(`While building: ${item.skill}. ${item.why}`);
+    for (const item of report.optInHeavyGates) lines.push(`Optional: ${item.skill}. ${item.when}. Cost: ${item.cost}`);
+    for (const item of report.skippedMethods) lines.push(`Unavailable: ${item.skill} (${item.why})`);
+    for (const note of [...report.notes, ...report.warnings]) lines.push(note);
     return lines.join("\n");
 }
