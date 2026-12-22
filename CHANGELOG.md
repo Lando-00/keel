@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.7.0
+
+**Finishing work**
+
+- Keel runs each ticket's check itself and ties the result to the exact files. A worker can no longer finish by saying the tests passed. Set `proof: "reported"` to trust workers; the audit flags those tickets.
+- Workers finish with one command, `done -- <check>`. They need no attempt IDs, revisions, delivery keys or evidence files.
+- `open` accepts tickets, so a plan takes one call. `begin` reserves a ticket, prepares its checkout and returns the instructions.
+- Checks cannot contain package installs or inline shell commands, because your command approval sees only the outer Keel command.
+
+**Continuing work**
+
+- `/keel-resume the face recognition feature` finds a goal by name. If several match, it shows them.
+- After a restart, a new agent can carry on in the same checkout.
+- Local-only tickets can build on each other. Before, a dependent local ticket waited forever.
+- A stopped ticket can be started again. A lock left by a crashed process clears itself.
+
+**Less to read**
+
+- The build guide is about 60% shorter and covers only judgment. Tickets state each fact once.
+- The advisor suggests at most two skills, and only for a risk you name. It no longer guesses from words such as "session".
+
+**Fixes**
+
+- Staged content that nobody tested no longer counts as complete.
+- A merge must contain the verified work. Unrelated commits were accepted.
+- Verification requires a branch built on the target it names.
+- Files hidden with `skip-worktree` or `assume-unchanged` are included in ownership checks.
+- Changing the files of a verified ticket is refused.
+- Recovery applies the same first-checkout rules as a normal start. One rejected checkout no longer blocks the others.
+- Parking on something that is not a ticket is refused instead of getting stuck.
+- `init-ado` and tracker setup no longer overwrite your existing guide.
+- The evaluation script no longer gives credit for refusing work for the wrong reason.
+
+**Upgrading:** saved workstreams keep working. Local results recorded by older versions need one fresh check. `scripts/scorecard.mjs` compares two versions of Keel on the same jobs.
+
 ## 0.6.0
 
 - Rebuild a workstream from saved decisions, live evidence and an automatically generated `RESUME.md`. Use `/keel-workstream audit` to distinguish waiting from completion.

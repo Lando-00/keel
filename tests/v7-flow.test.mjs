@@ -177,7 +177,7 @@ test("a pull request ticket is verified at its commit", t => {
     assert.match(ctx.done(dir, "node", "check.mjs", "a.txt").text, /Commit your changes/);
     ctx.git(dir, "commit", "-qam", "a");
     const result = ctx.done(dir);
-    assert.match(result.text, /Ready for a PR from keel\/demo-a into main/);
+    assert.match(result.text, /Ready for a PR from keel\/demo into main/);
     const record = JSON.parse(ctx.keel(ctx.main, "workitem", "json", "demo").out).sliceRecords.a;
     assert.equal(record.verification, "passed");
     assert.equal(record.checks.source, "observed");
@@ -244,7 +244,7 @@ test("a stopped ticket can be retried and the audit still completes", t => {
     assert.ok(released.ok, released.text);
     const second = ctx.begin();
     assert.notEqual(second.worktreePath, first.worktreePath);
-    assert.match(second.ticket, /earlier attempt left unfinished work on keel\/demo-a/);
+    assert.match(second.ticket, /earlier attempt left unfinished work on keel\/demo/);
     assert.equal(readFileSync(join(first.worktreePath, "a.txt"), "utf8"), "half finished\n");
     edit(second.worktreePath, "a");
     assert.ok(ctx.done(second.worktreePath, "node", "check.mjs", "a.txt").ok);
@@ -293,4 +293,17 @@ test("project docs are never overwritten by automatic setup", async t => {
     writeFileSync(guide, "ours\n");
     assert.ok(ctx.keel(ctx.main, "workitem", "init_tracker_docs").ok);
     assert.equal(readFileSync(guide, "utf8"), "ours\n");
+});
+test("after a restart a new agent continues in the same checkout", t => {
+    const ctx = repo(t);
+    ctx.plan([slice("a", { summary: "Make a new." })]);
+    const work = ctx.begin();
+    edit(work.worktreePath, "a", "half\n");
+    const [found] = JSON.parse(ctx.keel(ctx.main, "workitem", "resume", "demo").out).interrupted;
+    assert.equal(found.checkout, work.worktreePath);
+    assert.equal(found.uncommitted, 1);
+    assert.match(found.ticket, /Goal: Make a new\./);
+    edit(found.checkout, "a");
+    assert.ok(ctx.done(found.checkout, "node", "check.mjs", "a.txt").ok);
+    assert.equal(ctx.audit(), "complete");
 });

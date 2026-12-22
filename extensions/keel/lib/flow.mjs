@@ -68,7 +68,7 @@ export async function beginSlice({ cwd = process.cwd(), slug, sliceId, checkout 
     const count = (prior?.previousAttempts?.length ?? 0) + (prior?.attempt ? 2 : 1);
     const attemptId = `${id}-${count}-${randomBytes(3).toString("hex")}`;
     const topology = await resolveRepoTopology(cwd);
-    let name = `${ws.slug}-${id}${count > 1 ? `-${count}` : ""}`;
+    let name = `${ws.strategy.slices.length > 1 ? `${ws.slug}-${id}` : ws.slug}${count > 1 ? `-${count}` : ""}`;
     if (!isValidSlug(name)) name = `${id.slice(0, 50)}-${randomBytes(3).toString("hex")}`;
     const worktreePath = checkout === "keel" ? resolveSiblingWorktreePath(topology, name) : undefined;
     const claim = await claimSlice({

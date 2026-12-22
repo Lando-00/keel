@@ -2134,6 +2134,31 @@ function checkWake(ws, request) {
     }
 }
 
+/** Describes running tickets with a local checkout, so a new agent can carry on in place. */
+async function unfinishedCheckouts(root, slug, ws, held) {
+    const result = [];
+    for (const { sliceId } of held) {
+        const { worktreePath, branch, attempt } = ws.sliceRecords[sliceId];
+        if (!worktreePath || !existsSync(worktreePath)) continue;
+        const [status, ahead, last] = await Promise.all([
+            runCommand("git", ["--no-optional-locks", "status", "--porcelain"], { cwd: worktreePath }),
+            runCommand("git", ["rev-list", "--count", `${attempt.baseSha}..HEAD`], { cwd: worktreePath }),
+            runCommand("git", ["log", "-1", "--format=%cI"], { cwd: worktreePath }),
+        ]);
+        const commits = Number(ahead.stdout) || 0;
+        result.push({
+            sliceId, checkout: worktreePath, branch, commits, uncommitted: status.stdout.split("\n").filter(Boolean).length,
+            ...(commits ? { lastCommit: last.stdout.trim() } : {}),
+            advice: "If this worker is gone, continue in this checkout and finish with the ticket's done command. No release or new checkout is needed.",
+        });
+    }
+    if (result.length === 1) {
+        result[0].ticket = renderTicket({ ws, target: "slice", record: ws.sliceRecords[result[0].sliceId],
+            slice: ws.strategy.slices.find(s => s.sliceId === result[0].sliceId) });
+    }
+    return result;
+}
+
 const words = value => String(value ?? "").toLowerCase().normalize("NFKD").match(/[\p{L}\p{N}]+/gu) ?? [];
 const FILLER = new Set(["the", "a", "an", "my", "our", "continue", "resume", "carry", "on", "with", "work", "working", "feature", "please", "goal", "keep", "going"]);
 
@@ -2237,7 +2262,8 @@ export async function resumeWorkstream(request) {
         const scheduleAction = current.automation?.state === "active"
             ? plan.humanOnly ? "pause" : plan.status === "complete" ? "clear" : "keep"
             : "none";
-        return { ...plan, notify, brief, scheduleAction, automation: current.automation ?? null };
+        const interrupted = await unfinishedCheckouts(root, target, ws, plan.held);
+        return { ...plan, ...(interrupted.length ? { interrupted } : {}), notify, brief, scheduleAction, automation: current.automation ?? null };
     });
 }
 

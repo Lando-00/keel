@@ -34,7 +34,11 @@ One worker's assignment to a **Slice**, including any recovery of that same assi
 The worker responsible for collecting and reporting a **Slice**'s check results. A required independent review remains separate.
 
 **Local completion**:
-Acceptance of a **Slice** in the tested checkout without publication. It gives no **Verdict** for a pull request or a dependent **Slice**.
+Acceptance of a **Slice** in the tested checkout without publication. It gives no **Verdict** for a pull request. Another local **Slice** may build on it once it is committed.
+
+**Observed check**:
+A check that Keel ran itself, tied to the exact files it ran against.
+_Avoid_: Test result, when the result was only reported by a worker.
 
 **Verdict**:
 The result of checking a **Slice** against its exit condition and **File fence** at a specific **Slice base** and head revision.

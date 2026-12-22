@@ -1,16 +1,15 @@
 # Recovery
 
-`resume` returns the saved plan, running workers and the next safe action. The saved records are right when chat or notes disagree.
+`resume` returns the saved plan, what was running and the next safe action. The saved records are right when chat or notes disagree.
 
-For each running worker, look for its session by attempt or checkout:
+First decide whether each interrupted worker is gone. **If the user says the machine, app or session stopped, every local worker is gone.** Take their word and do not investigate processes. Otherwise look for the session once.
 
-- **Found:** pass what you saw back to `resume` with apply and the revisions it returned. Keep using that worker.
-- **Known stopped or never started:** `release` it, then `begin` again.
-- **Not sure:** leave the reservation alone and say what would settle it. Starting a second worker risks two agents editing the same files.
+- **Gone, with a local checkout:** continue in that checkout, yourself or with a new worker given the same ticket. Read what is already there, finish it, and run the ticket's `done` command. Nothing needs releasing.
+- **Gone, with nothing worth keeping, or never started:** `release` it, then `begin` again for a clean checkout.
+- **Still running:** keep it. If its session is not linked, pass what you saw to `resume` with apply and the revisions it returned.
+- **Cannot tell:** leave it alone and say what would settle it. A second worker in the same files loses work. Carry on with independent tickets.
 
-If one checkout is rejected, the others still recover. The reason is listed under skipped.
-
-**Done when:** every interrupted ticket has a known worker, a release, or a stated blocker.
+**Done when:** every interrupted ticket is being worked on, released, or has a stated blocker.
 
 ## Scheduled wakes
 
