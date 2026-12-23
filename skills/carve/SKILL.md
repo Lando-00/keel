@@ -1,6 +1,6 @@
 ---
 name: carve
-description: "Split a prototype PR, spike branch, or oversized diff into 100%-accounted stacked or parallel PRs across GitHub and Azure DevOps."
+description: "Split a prototype, spike branch or oversized PR into reviewable PRs. Use for 'split this prototype into PRs' or a change too big to review. GitHub and Azure DevOps."
 user-invocable: true
 metadata:
   author: Lando-00
@@ -13,7 +13,7 @@ Load `keel_carve`, `keel_workstream`, `keel_advise_skills`, and `keel_worktree` 
 
 ## Step 1: Pin & Inventory Spike
 
-1. Open or load the active workstream in `keel_workstream`.
+1. Confirm which branch or PR is the prototype before changing any branch. Then open or load the active workstream in `keel_workstream`.
 2. Commit any working-tree spike edits onto `spike/<slug>` so the source SHA is immutable.
 3. Run `keel_carve` (`inventory`) against the prototype branch or PR.
 

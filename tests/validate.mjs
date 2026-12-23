@@ -281,10 +281,9 @@ check("extension command names do not collide with skills, built-ins, or porthol
     if (clashes.length > 0) {
         throw new Error(`Command collision(s): ${clashes.join(", ")}`);
     }
-    for (const requiredCmd of ["advise", "advice", "keel-teach"]) {
-        if (!cmdNames.includes(requiredCmd)) {
-            throw new Error(`extension.json commands missing '${requiredCmd}'`);
-        }
+    const expected = ["keel-grill", "keel-help", "keel-resume", "keel-status"];
+    if (JSON.stringify([...cmdNames].sort()) !== JSON.stringify(expected)) {
+        throw new Error(`extension.json must declare exactly ${expected.join(", ")}. Found ${cmdNames.join(", ")}`);
     }
     const extSource = readFileSync(join(ROOT, "extensions/keel/extension.mjs"), "utf8");
     const handlersBlock = /const\s+commandHandlers\s*=\s*\{([\s\S]*?)\};/.exec(extSource)?.[1] || "";
@@ -299,7 +298,22 @@ check("extension command names do not collide with skills, built-ins, or porthol
             `Commands in extension.json missing from commandHandlers in extension.mjs: ${unboundCmds.join(", ")}`,
         );
     }
+    const undeclared = [...handlerKeys].filter((name) => !cmdNames.includes(name));
+    if (undeclared.length > 0) throw new Error(`Handlers without a command: ${undeclared.join(", ")}`);
     return `commands: ${cmdNames.join(", ")}`;
+});
+
+check("extension and skill text only names slash commands that exist", () => {
+    const names = new Set(readJson("extensions/keel/extension.json").commands.map((c) => c.name));
+    const files = ["extensions", "skills"].flatMap((dir) => walkFiles(join(ROOT, dir), (_full, name) => /\.(mjs|md|json)$/.test(name)));
+    const stale = [];
+    for (const file of files) {
+        for (const [, name] of readFileSync(file, "utf8").matchAll(/(?<![\w./>\\-])\/(keel-[a-z-]+|workitem|wt|advise|advice|carve-status)\b(?!\/)/g)) {
+            if (!names.has(name)) stale.push(`${relative(ROOT, file)}: /${name}`);
+        }
+    }
+    if (stale.length > 0) throw new Error(`Unknown commands: ${stale.join("; ")}`);
+    return `${files.length} files`;
 });
 
 check("skills never model-invoke user-only upstream skills or pass openIfClosed: true", () => {

@@ -2,7 +2,7 @@ import { resolveProfile } from "./profiles.mjs";
 
 export function formatWorkstreamSummary(ws, frontier, report) {
     if (!ws) {
-        return "keel: no active workstream. Start one with `/keel <issue-or-goal>` or `/workitem open <title>`.";
+        return "keel: no active workstream. Start one with `/keel <issue-or-goal>`.";
     }
     const openEmpirical = (ws.openQuestions || []).filter(
         (q) => q.status === "open" && q.kind === "empirical",
@@ -121,7 +121,7 @@ export function formatCarveStatus(status) {
         return "keel carve: no active workstream.";
     }
     if (!status.hasInventory) {
-        return `keel carve (${status.workstream}): no spike diff inventory captured yet. Run \`/carve <branch-or-pr>\`.`;
+        return `keel carve (${status.workstream}): no prototype captured yet. Ask Copilot to split your prototype branch or PR into smaller PRs.`;
     }
     const lines = [
         `keel carve (${status.workstream}):`,
