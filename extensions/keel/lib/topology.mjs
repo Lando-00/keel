@@ -74,14 +74,27 @@ export function parsePorcelainWorktrees(rawBufferOrString) {
 const IDENTITY_MS = 5_000;
 const identities = new Map();
 
+function recent(startDir) {
+    const known = identities.get(startDir);
+    return known && Date.now() - known.at < IDENTITY_MS ? known : null;
+}
+
+/** Where this repository lives, without its worktrees. Use resolveRepoTopology when you need those. */
+export async function resolveRepoIdentity(cwd = process.cwd()) {
+    const known = recent(toToolPath(cwd));
+    if (known) return known.identity;
+    const { worktrees, ...identity } = await resolveRepoTopology(cwd);
+    return identity;
+}
+
 /**
  * Resolves repository topology from any directory (main checkout, subfolder,
  * linked worktree, or repo created with `--separate-git-dir`).
  */
 export async function resolveRepoTopology(cwd = process.cwd()) {
     const startDir = toToolPath(cwd);
-    const known = identities.get(startDir);
-    if (known && Date.now() - known.at < IDENTITY_MS) {
+    const known = recent(startDir);
+    if (known) {
         const list = await runCommand("git", ["worktree", "list", "--porcelain", "-z"], { cwd: startDir });
         if (list.ok) return { ...known.identity, worktrees: parsePorcelainWorktrees(list.stdout) };
     }
@@ -96,11 +109,12 @@ export async function resolveRepoTopology(cwd = process.cwd()) {
 }
 
 async function readTopology(startDir) {
-    const rev = await runCommand(
-        "git",
-        ["rev-parse", "--git-dir", "--git-common-dir", "--is-bare-repository"],
-        { cwd: startDir },
-    );
+    const [rev, top, wtList, defaultBranch] = await Promise.all([
+        runCommand("git", ["rev-parse", "--git-dir", "--git-common-dir", "--is-bare-repository"], { cwd: startDir }),
+        runCommand("git", ["rev-parse", "--show-toplevel"], { cwd: startDir }),
+        runCommand("git", ["worktree", "list", "--porcelain", "-z"], { cwd: startDir }),
+        detectDefaultBranch(startDir),
+    ]);
     if (!rev.ok) {
         const stderrText = (rev.stderr || rev.error || "").trim();
         if (/cannot use bare repository/i.test(stderrText)) {
@@ -145,7 +159,7 @@ async function readTopology(startDir) {
 
     let currentCheckoutRoot = null;
     if (!isBareFlag) {
-        const top = await runCommand("git", ["rev-parse", "--show-toplevel"], { cwd: startDir });
+
         if (top.ok && top.stdout.trim()) {
             currentCheckoutRoot = nativePath(top.stdout.trim());
         }
@@ -155,9 +169,6 @@ async function readTopology(startDir) {
         Boolean(currentCheckoutRoot) &&
         canonicalComparePath(resolvedGitDir) === canonicalComparePath(resolvedCommonDir);
 
-    const wtList = await runCommand("git", ["worktree", "list", "--porcelain", "-z"], {
-        cwd: startDir,
-    });
     const worktrees = wtList.ok ? parsePorcelainWorktrees(wtList.stdout) : [];
     const primaryEntry = worktrees[0] || null;
     const isBare = Boolean(primaryEntry?.bare || (isBareFlag && !primaryEntry));
@@ -190,7 +201,6 @@ async function readTopology(startDir) {
         ? join(dirname(mainRepoRoot), `${repoName}.worktrees`)
         : null;
 
-    const defaultBranch = await detectDefaultBranch(startDir);
     const keySource = canonicalComparePath(mainRepoRoot || resolvedCommonDir);
     const hash = createHash("sha256").update(keySource).digest("hex").slice(0, 8);
     const safeStem = repoName.toLowerCase().replace(/[^a-z0-9._-]+/g, "-");

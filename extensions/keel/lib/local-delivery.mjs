@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { canonicalComparePath, runCommand } from "./command.mjs";
+import { canonicalComparePath, gitFixed, isValidGitOid, runCommand } from "./command.mjs";
 import { pathsOutsideFence } from "./fencing.mjs";
 import { missingChecks, showCommand } from "./checks.mjs";
 import { describeMissing, missingTests, unproven } from "./proof.mjs";
@@ -22,6 +22,7 @@ export function recordRetry(slice, record, request) {
 async function descends(cwd, ancestor, sha) {
     if (!ancestor || !sha) return false;
     if (ancestor === sha) return true;
+    if (isValidGitOid(ancestor) && isValidGitOid(sha)) return (await gitFixed(cwd, ["merge-base", "--is-ancestor", ancestor, sha])).ok;
     return (await runCommand("git", ["--no-optional-locks", "merge-base", "--is-ancestor", ancestor, sha], { cwd })).ok;
 }
 
@@ -107,18 +108,18 @@ async function hiddenEdits(cwd) {
 
 export async function outsideChanges(cwd, slice, baseSha) {
     const paths = [];
-    for (const args of [
+    const [hidden, ...listings] = await Promise.all([hiddenEdits(cwd), ...[
         ["diff", "--no-renames", "--name-only", "-z", baseSha, "--"],
         ["ls-files", "-z", "--others", "--exclude-standard"],
-    ]) {
-        const result = await runCommand("git", ["--no-optional-locks", ...args], { cwd });
+    ].map(args => runCommand("git", ["--no-optional-locks", ...args], { cwd }))]);
+    for (const result of listings) {
         if (!result.ok || result.stdoutTruncated || result.stdout.includes("\uFFFD") ||
             (result.stdout && !result.stdout.endsWith("\0"))) {
             throw new Error("Cannot establish local file ownership. Inspect the checkout.");
         }
         if (result.stdout) paths.push(...result.stdout.slice(0, -1).split("\0"));
     }
-    return pathsOutsideFence(slice, [...new Set([...paths, ...await hiddenEdits(cwd)])]);
+    return pathsOutsideFence(slice, [...new Set([...paths, ...hidden])]);
 }
 
 export async function finishLocal(slice, record, observation, request, { strategy, storeDir, baseBranch, needsCommit = [] } = {}) {

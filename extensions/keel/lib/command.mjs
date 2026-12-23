@@ -240,3 +240,20 @@ export function runCommand(
         }
     });
 }
+
+const fixed = new Map();
+
+/** Runs a Git read whose answer can never change, because every revision in it is a full commit ID. Asked once. */
+export function gitFixed(cwd, args) {
+    const revisions = args.flatMap(arg => arg.split("^{")[0].split(/\.{2,3}/)).filter(arg => /^[0-9a-f]{40,64}$/i.test(arg));
+    if (!revisions.length) throw new Error("Only reads of full commit IDs can be reused.");
+    const key = JSON.stringify([toToolPath(cwd), args]);
+    if (!fixed.has(key)) {
+        if (fixed.size >= 32) fixed.delete(fixed.keys().next().value);
+        const answer = runCommand("git", ["--no-optional-locks", ...args], { cwd });
+        fixed.set(key, answer);
+        // Exit code 1 is a real "no". Anything else may be temporary.
+        answer.then(({ ok, code, stdoutTruncated }) => { if ((!ok && code !== 1) || stdoutTruncated) fixed.delete(key); });
+    }
+    return fixed.get(key);
+}

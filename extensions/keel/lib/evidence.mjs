@@ -2,14 +2,15 @@ import { createHash } from "node:crypto";
 import { createReadStream, lstatSync } from "node:fs";
 import { readdir, readlink } from "node:fs/promises";
 import { join } from "node:path";
-import { isValidGitOid, runCommand } from "./command.mjs";
+import { gitFixed, isValidGitOid, runCommand } from "./command.mjs";
 import { pathsOutsideFence } from "./fencing.mjs";
 
 const hash = value => createHash("sha256").update(value).digest("hex");
 const text = value => typeof value === "string" && value.trim() !== "";
 
 async function gitPaths(cwd, ...args) {
-    const { ok, stdout, stderr, error, stdoutTruncated, stderrTruncated } = await runCommand("git", args, { cwd });
+    const fixedTree = args[0] === "ls-tree" && isValidGitOid(args.at(-1));
+    const { ok, stdout, stderr, error, stdoutTruncated, stderrTruncated } = await (fixedTree ? gitFixed(cwd, args) : runCommand("git", args, { cwd }));
     if (!ok) throw new Error(`git ${args[0]} failed: ${error || stderr}`);
     if (stdoutTruncated || stderrTruncated || stdout.includes("\uFFFD") || (stdout && !stdout.endsWith("\0"))) {
         throw new Error(`Incomplete git ${args[0]} path list.`);

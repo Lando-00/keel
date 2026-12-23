@@ -694,6 +694,10 @@
           "separate": {
             "type": "boolean",
             "description": "For open: start a new goal even though similar work is unfinished. Only when the user wants both."
+          },
+          "begin": {
+            "type": "boolean",
+            "description": "For open: also start the first ready ticket and return its instructions. Saves a call when you will do the work yourself."
           }
         },
         "required": [

@@ -38,14 +38,14 @@ Mark tickets local only when the user does not want anything pushed. Name a risk
 
 ## Stage 3: Build
 
-1. Call `begin` for each ticket worth starting now. It reserves the work, prepares a checkout and returns the full ticket. For App sessions that make their own checkout, ask for a host checkout.
+1. Call `begin` for each ticket worth starting now. When you will do the first ticket yourself, start it in the same `open` call. It reserves the work, prepares a checkout and returns the full ticket. For App sessions that make their own checkout, ask for a host checkout.
 2. Start one worker per `acquired: true`, and pass the ticket unchanged. Add only context the ticket lacks. If you are doing the work yourself, follow the ticket.
 3. Let workers work. They finish with the `done` command in the ticket, which runs the check. Read the result rather than asking for a report. If a ticket needs an independent test, give its test brief to a fresh agent.
 4. Open PRs only when asked or already agreed. For stacks, landing and stopped workers, see [delivery](references/delivery.md).
 
 For risky or visible work, ask a challenger to break the result, for two rounds at most. **Use a challenger from a different company than your own model. If none is available, use a fresh agent and say so.** An objection counts when it comes with a failing example or a measurement. Otherwise it is an opinion.
 
-**Done when:** `audit` reports `complete`. An empty queue is not completion.
+**Done when:** the workstream is `complete`. The last `done` says so, and says where the work is, so a separate audit adds nothing. After several workers or a restart, run `audit`. An empty queue is not completion.
 
 ## Report
 

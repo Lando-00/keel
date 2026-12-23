@@ -75,11 +75,13 @@ export async function dispatchWorkstreamTool(args = {}, cwd = process.cwd(), ada
             });
             await remember(ws.slug);
             if (!args.slices?.length) return formatWorkstreamSummary(await getWorkstream({ cwd, slug: ws.slug }));
-            const { slug, title, ref, ...plan } = args;
-            return formatWorkstreamSummary(await setPrStrategy({
+            const { slug, title, ref, begin, ...plan } = args;
+            const planned = await setPrStrategy({
                 strategy: args.slices.length === 1 ? "single-surgical" : "tracer-slices", rationale: ws.title,
                 ...plan, slug: ws.slug, cwd, inventory: await inventoryFor(args.slices, cwd),
-            }));
+            });
+            if (!begin) return formatWorkstreamSummary(planned);
+            return JSON.stringify(await beginSlice({ cwd, slug: ws.slug, checkout: args.checkout, adapter }), null, 2);
         }
         case "begin":
             if (userMessages) await remember(args.slug);

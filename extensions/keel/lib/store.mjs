@@ -33,7 +33,7 @@ import { mergeRequest, redact } from "./request.mjs";
 import { renderTicket } from "./ticket.mjs";
 import { observeGit, reconcile } from "./reconcile.mjs";
 import { holdsReservation, normalizeRecord, recordDelivery, transition } from "./state-machine.mjs";
-import { resolveRepoTopology } from "./topology.mjs";
+import { resolveRepoIdentity, resolveRepoTopology } from "./topology.mjs";
 
 export const PR_STRATEGIES = [
     "single-surgical",
@@ -81,7 +81,7 @@ export function saveDefaults(options) {
 }
 
 export async function resolveStoreRoot(cwd = process.cwd(), { create = true } = {}) {
-    const topology = await resolveRepoTopology(cwd);
+    const topology = await resolveRepoIdentity(cwd);
     if (topology.isGitRepo && topology.commonGitDir) {
         const root = join(topology.commonGitDir, "keel");
         if (create) mkdirSync(join(root, "workstreams"), { recursive: true });
@@ -1497,7 +1497,7 @@ export async function claimSlice({
                 const reason = frontier.blocked.find(item => item.sliceId === validSlice)?.reason;
                 throw new Error(`Slice '${validSlice}' is not ready to claim (reason: ${reason ?? "unknown"}).`);
             }
-            const preflight = await inspectLaunch(topology, plannedSlice, ready, {
+            const preflight = await inspectLaunch(await resolveRepoTopology(cwd), plannedSlice, ready, {
                 launchMode, repoRoot, worktreePath, remote, ...(preflightOnly ? { baseSha, targetBranch } : {}),
             });
             if (reservedCheckout(Object.values(ws.sliceRecords), validSlice, preflight.worktreePath)) {

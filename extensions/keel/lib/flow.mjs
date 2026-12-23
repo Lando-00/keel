@@ -303,7 +303,8 @@ export async function finishWork({ cwd = process.cwd(), summary, review, limits,
             review, outcome: summary, limits, evidenceRoot: "keel", evidencePath: run?.receipt ?? test.receipt.path });
         const { status } = await resumeWorkstream({ cwd, slug: ws.slug, action: "audit" });
         const empty = await git(checkout, "rev-parse", "HEAD") === done.localCompletion.baseSha && !await git(checkout, "status", "--porcelain");
-        return { finished: true, record: done, message: `Finished ${slice.sliceId}. Workstream: ${status}.${empty ? " Note: this ticket changed no files." : ""}${note}` };
+        const saved = done.localCompletion.headSha ? "committed" : "not committed";
+        return { finished: true, record: done, message: `Finished ${slice.sliceId}. Workstream: ${status}. The work is ${saved} on ${record.branch} in ${checkout}. Nothing was pushed, and ${ws.baseBranch} is unchanged.${empty ? " Note: this ticket changed no files." : ""}${note}` };
     }
     const dirty = await git(checkout, "status", "--porcelain");
     if (dirty) return { finished: false, message: `Commit your changes on this branch, then run done again. The passing checks still count.\n${dirty}` };

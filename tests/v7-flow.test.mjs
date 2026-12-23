@@ -504,3 +504,12 @@ test("a third ticket waits until a rebuilt first ticket is tested again", t => {
     finish(ctx, b, "b");
     assert.equal(ctx.begin().acquired, false);
 });
+
+test("a plan can start its first ticket in the same call", t => {
+    const ctx = repo(t);
+    const work = JSON.parse(ctx.keel(ctx.main, "workitem", "open", "demo", "--json", JSON.stringify({ title: "Demo", baseBranch: "main", begin: true, slices: [slice("a")] })).out);
+    assert.equal(work.acquired, true);
+    edit(work.worktreePath, "a");
+    const done = ctx.done(work.worktreePath, "node", "check.mjs", "a.txt");
+    assert.match(done.text, /complete\. The work is not committed on keel\/demo in .*main is unchanged/);
+});
