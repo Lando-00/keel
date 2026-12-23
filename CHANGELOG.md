@@ -24,7 +24,7 @@
 
 **Less to read**
 
-- The build guide is about 60% shorter and covers only judgment. Tickets state each fact once.
+- The guidance is about 40% shorter and covers only judgment. Most of it loads only when needed. Tickets state each fact once.
 - The advisor suggests at most two skills, and only for a risk you name. It no longer guesses from words such as "session".
 
 **Fixes**
