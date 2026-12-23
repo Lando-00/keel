@@ -515,3 +515,17 @@ test("a plan can start its first ticket in the same call", t => {
     const done = ctx.done(work.worktreePath, "node", "check.mjs", "a.txt");
     assert.match(done.text, /complete\. The work is not committed on keel\/demo in .*main is unchanged/);
 });
+
+test("folders and patterns listed as files are owned, and still kept apart", t => {
+    const ctx = repo(t);
+    ctx.plan([slice("a", { files: ["a.txt", "src/*.mjs", "docs/"] })]);
+    const { worktreePath: dir } = ctx.begin();
+    edit(dir, "a");
+    for (const folder of ["src", "docs"]) mkdirSync(join(dir, folder));
+    writeFileSync(join(dir, "src", "one.mjs"), "");
+    writeFileSync(join(dir, "docs", "guide.md"), "text\n");
+    assert.ok(ctx.done(dir, "node", "check.mjs", "a.txt").ok);
+    const clash = ctx.keel(ctx.main, "workitem", "open", "clash", "--json", JSON.stringify({ title: "Clash", baseBranch: "main",
+        slices: [slice("a", { files: ["src/"] }), slice("b", { files: ["src/one.mjs"] })] }));
+    assert.match(clash.text, /overlapping paths/);
+});

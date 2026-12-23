@@ -455,7 +455,6 @@ export async function saveCarvePlan({
             title: String(s.title || s.sliceId).trim(),
             summary: String(s.summary || "").trim(),
             dependsOn: Array.isArray(s.dependsOn) ? s.dependsOn : [],
-            tddMode: s.tddMode || "mattpocock-seam",
             verificationCmds: Array.isArray(s.verificationCmds) ? s.verificationCmds : [],
         })),
         ledger: providedEntries,

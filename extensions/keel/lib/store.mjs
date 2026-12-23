@@ -280,6 +280,15 @@ function readRawSliceRecord(dir, sliceId) {
     }
 }
 
+/** Agents often list a pattern or a folder as a file. Treat it as what it plainly means. */
+function withPatterns(slice) {
+    const files = Array.isArray(slice?.files) ? slice.files : [];
+    const isPattern = path => typeof path === "string" && /\*|[\\/]$/.test(path);
+    if (!files.some(isPattern)) return slice;
+    const patterns = files.filter(isPattern).map(path => /[\\/]$/.test(path) ? `${path}**` : path);
+    return { ...slice, files: files.filter(path => !isPattern(path)), ownedGlobs: [...new Set([...(slice.ownedGlobs ?? []), ...patterns])] };
+}
+
 // Amendments live with their revision so a crash cannot split the grant from its audit trail.
 function effectiveSlices(slices, records) {
     return slices.map(slice => {
@@ -997,7 +1006,7 @@ export async function setPrStrategy({
 
             const prevSlices = mergedSnapshot.strategy?.slices ?? [];
             if (slices !== undefined) {
-                slices = effectiveSlices(slices, mergedSnapshot.sliceRecords);
+                slices = effectiveSlices(slices.map(withPatterns), mergedSnapshot.sliceRecords);
                 for (const slice of slices) {
                     validateDispatchPolicy(slice);
                     if (slice.maxFixRounds != null && (!Number.isSafeInteger(slice.maxFixRounds) || slice.maxFixRounds < 1)) {
@@ -1029,7 +1038,6 @@ export async function setPrStrategy({
                               summary: String(s.summary || "").trim(),
                               prove: normalizeTests(s.prove, s.sliceId),
                               dependsOn: Array.isArray(s.dependsOn) ? [...s.dependsOn] : [],
-                              tddMode: s.tddMode || "mattpocock-seam",
                               files: Array.isArray(s.files) ? [...s.files] : [],
                               ownedGlobs: Array.isArray(s.ownedGlobs) ? [...s.ownedGlobs] : [],
                               exclusiveResources: normalizeExclusiveResources(

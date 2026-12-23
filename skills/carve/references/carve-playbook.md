@@ -4,7 +4,7 @@
 
 Order carved slices so each PR proves itself without taking later PRs on faith:
 1. **Prefactor / Seam extraction** (`refactor`): behavior-preserving structural prep.
-2. **Domain core** (`feat`): pure state/logic + `mattpocock-skills:tdd` seam tests.
+2. **Domain core** (`feat`): pure state and logic with tests at its interface.
 3. **Boundary adapters** (`feat`): storage, API, or CLI wiring + contract tests.
 4. **Surface & enablement** (`feat`): UI/CLI exposure and end-to-end verification.
 

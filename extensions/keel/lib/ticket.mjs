@@ -94,7 +94,7 @@ export function renderTestBrief({ ws, slice, item, checkout, headSha, evidenceDi
         item.deployed ? ` --build <commit the service reports>` : ""}${item.by === "independent" ? ` --tester "<your model or name>"` : ""}`);
     return `${[
         `# Test: ${item.what}`, "",
-        item.by === "independent" ? "You did not write this code. Try to show that it does not work. Do not change it." : "Test the behavior itself, not the code you meant to write.",
+        item.by === "independent" ? "You did not write this code. Try to show that it does not work. Do not change it. Report every problem you find at once. Fail it only for a problem that would matter to the user, and mention smaller ones in what happened." : "Test the behavior itself, not the code you meant to write.",
         `Part of: ${slice.title}. ${slice.summary}`.trim(),
         `Code: ${checkout} at ${headSha}, including any uncommitted changes.`,
         ...(item.deployed ? [`Test the deployed service, not local code. First confirm that it is running ${headSha.slice(0, 12)}. If you cannot confirm that, the result is unclear.`] : []),
