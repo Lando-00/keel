@@ -185,10 +185,18 @@ async function ownedChanges(cwd, slice, from, to) {
     return paths.filter(path => !others.has(path));
 }
 
-/** The ticket's files that someone edited by hand in any merge on the way to a branch. A merge Git can do alone is not an edit. */
+/**
+ * The ticket's files that someone edited by hand in any merge on the way to a branch, or all of them if the whole ticket
+ * was undone before it arrived. A merge Git can do alone is not an edit.
+ */
 export async function editedInMerge(cwd, slice, head, target) {
-    const edited = new Set();
-    for (let step = await entry(cwd, head, target); step; step = await entry(cwd, head, step.side)) {
+    const edited = new Set(), arrival = await entry(cwd, head, target);
+    if (arrival) {
+        const base = (await gitLines(cwd, "merge-base", arrival.first, head))[0];
+        const made = await ownedChanges(cwd, slice, base, head), kept = new Set(await ownedChanges(cwd, slice, base, arrival.side));
+        if (made.length && !made.some(path => kept.has(path))) return made;
+    }
+    for (let step = arrival; step; step = await entry(cwd, head, step.side)) {
         const paths = await ownedChanges(cwd, slice, step.side, step.merge);
         if (!paths.length) continue;
         const auto = await runCommand("git", ["merge-tree", "--write-tree", step.first, step.side], { cwd });
@@ -212,15 +220,18 @@ function laterVersions(ws, slice) {
 }
 
 /**
- * The one rule for local work: the ticket's files must reach the branch exactly as tested, or as a later finished ticket
- * tested them. It compares the point where the work arrived, so what happens to those files afterwards is separate work.
+ * The one rule for local work: at some point the branch must hold the ticket's files exactly as tested, or as a later
+ * finished ticket tested them. How they got there does not matter, and what happens to them afterwards is separate work.
  */
-async function changedOnArrival(cwd, ws, slice, sha, target) {
-    const step = await entry(cwd, sha, target);
-    const paths = step ? await ownedChanges(cwd, slice, sha, step.merge) : [];
-    if (!paths.length) return [];
-    const later = laterVersions(ws, slice), arrived = await treeFiles(cwd, step.merge);
-    return paths.filter(path => !later.some(([name, oid]) => name === path && (arrived.get(path) ?? null) === oid));
+async function delivered(cwd, ws, slice, done, sha, target) {
+    if (sha && await descends(cwd, sha, target)) {
+        const step = await entry(cwd, sha, target);
+        const paths = step ? await ownedChanges(cwd, slice, sha, step.merge) : [];
+        if (!paths.length) return true;
+        const later = laterVersions(ws, slice), arrived = await treeFiles(cwd, step.merge);
+        if (paths.every(path => later.some(([name, oid]) => name === path && (arrived.get(path) ?? null) === oid))) return true;
+    }
+    return Boolean(await findDelivered(cwd, ws, slice, done, target));
 }
 
 /** Where to start looking for squashed work. A ticket built on another starts from a commit that a squash leaves behind. */
@@ -234,14 +245,14 @@ async function searchFrom(cwd, ws, slice, target) {
     return null;
 }
 
-/** The commit that brought finished files in without a merge, such as a squash. Looks only at commits that touched them. */
+/** The first commit on the branch that holds the finished files, for a squash or a later repair. Looks only at commits that touched them. */
 async function findDelivered(cwd, ws, slice, done, target) {
     const from = done.files?.length ? await searchFrom(cwd, ws, slice, target) : null;
     if (!from) return null;
     const later = laterVersions(ws, slice), own = new Map(done.files);
     // Git may have cleaned up the starting commit. A wrong guess here only makes the fingerprint differ.
     const before = await treeFiles(cwd, done.baseSha).catch(() => treeFiles(cwd, from));
-    const commits = await gitLines(cwd, "rev-list", "--first-parent", "--reverse", `${from}..${target}`, "--", ...own.keys());
+    const commits = await gitLines(cwd, "rev-list", "--first-parent", "--reverse", `${from}..${target}`, "--", ...new Set([...own.keys(), ...later.map(([path]) => path)]));
     for (const sha of commits) {
         const there = await treeFiles(cwd, sha), instead = new Map();
         for (const [path, oid] of later) if ((there.get(path) ?? null) === oid && !pathsOutsideFence(slice, [path]).length) instead.set(path, own.has(path) ? own.get(path) : before.get(path) ?? null);
@@ -256,7 +267,7 @@ async function observeCompletion({ ws, slice, record, observed, storeDir, repo, 
     const stale = { localStatus: "stale" };
     // The checkout and branches may be gone once the work is in the base branch.
     const landed = { localStatus: "current", localLanded: true, localReady: true, problems: [] };
-    const land = async sha => (await changedOnArrival(repo, ws, slice, sha, target)).length ? stale : landed;
+    const land = async sha => await delivered(repo, ws, slice, done, sha, target) ? landed : stale;
     if (done.status !== "current") return stale;
     if (unproven({ storeDir, slice, record, digest: done.digest, headSha: observed.headSha ?? done.headSha, commands: ["observed", "agent"].includes(done.checksSource) }).length) return stale;
     if (!await keptReceipt(storeDir, done)) return stale;
@@ -269,11 +280,10 @@ async function observeCompletion({ ws, slice, record, observed, storeDir, repo, 
     }
     if (!sameCheckout(record, observed)) {
         // Without a checkout, look for the exact finished files on the branch, or in the base branch once that is gone.
-        if (!head) return repo && target && await findDelivered(repo, ws, slice, done, target) ? landed : stale;
-        const at = head;
-        if (!repo || !at || at === done.baseSha || !await commitHas(repo, at, done.files) || (done.owned && await ownedDigestAt(repo, slice, at) !== done.owned) || !await descends(repo, at, target) ||
-            (await unownedCommits(repo, slice, done.baseSha, head)).length) return stale;
-        return land(at);
+        if (!repo || !target) return stale;
+        if (head && (head === done.baseSha || !await commitHas(repo, head, done.files) || (done.owned && await ownedDigestAt(repo, slice, head) !== done.owned) ||
+            (await unownedCommits(repo, slice, done.baseSha, head)).length)) return stale;
+        return land(head);
     }
     const cwd = observed.worktreePath;
     const status = await localEvidenceStatus({ cwd, storeDir, slice, baseSha: done.baseSha, attemptId: record.attempt.id, localCompletion: done });
@@ -286,7 +296,8 @@ async function observeCompletion({ ws, slice, record, observed, storeDir, repo, 
         return { ...stale, evidenceProblem: `${merged ? "The merged branch" : "The commit"} does not contain the finished version of: ${absent.join(", ")}. Commit it${merged ? " and merge again" : ""}.` };
     }
     const clean = observed.dirty === false && started && !unowned.length && !absent.length;
-    if (clean && merged) return land(head);
+    if (clean && target && await delivered(cwd, ws, slice, done, head, target)) return landed;
+    if (clean && merged) return stale;
     if (unowned.length || await localBase({ cwd, record, baseBranch: ws.baseBranch }) !== done.baseSha) return stale;
     return { localStatus: "current", localReady: clean, problems: [],
         ...(observed.dirty ? { unrelatedPaths: await outsideChanges(cwd, slice, done.baseSha) } : {}) };
@@ -312,8 +323,8 @@ export async function missingFrom(ws, observations, tested) {
         if (observed.localLanded && tested === observations.baseSha) return null;
         const sha = record.landedSha ?? record.localCompletion?.headSha ?? record.checks?.verifiedHeadSha ?? (observed.localReady ? observed.headSha : null);
         // A merge can include a commit and still drop or change what it did.
-        const included = Boolean(repo) && await descends(repo, sha, tested) &&
-            !(record.localCompletion ? await changedOnArrival(repo, ws, slice, sha, tested) : await editedInMerge(repo, slice, sha, tested)).length;
+        const included = Boolean(repo) && (record.localCompletion ? await delivered(repo, ws, slice, record.localCompletion, sha, tested) :
+            await descends(repo, sha, tested) && !(await editedInMerge(repo, slice, sha, tested)).length);
         return included ? null : sliceId;
     }));
     return checked.filter(Boolean);

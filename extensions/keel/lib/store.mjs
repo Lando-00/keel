@@ -1935,7 +1935,7 @@ export async function updateSliceStatus({
                     const tree = liveSlice.headSha === landedSha && liveSlice.dirty === false ? liveSlice.worktreePath : null;
                     const digest = tree && (await fingerprintLocal({ cwd: tree, slice: plannedSlice, baseSha: landedSha })).digest;
                     if (!tree || unproven({ storeDir: dir, slice: plannedSlice, record: currentNorm, digest }).length) {
-                        throw new Error(`These files were edited while merging, after they were tested: ${edited.join(", ")}. In the ticket's checkout, run git merge --ff-only ${landedSha.slice(0, 12)}, run its checks again, then record the merge.`);
+                        throw new Error(`These files were edited or undone while merging, after they were tested: ${edited.join(", ")}. In the ticket's checkout, run git merge --ff-only ${landedSha.slice(0, 12)}, run its checks again, then record the merge.`);
                     }
                 }
                 const landedHead = edited.length > 0 || !liveSlice.headSha && liveSlice.landingConfirmed === true &&

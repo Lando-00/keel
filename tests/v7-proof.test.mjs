@@ -210,12 +210,30 @@ test("a hand-edited merge must be tested again before the PR counts as merged", 
     edit(ctx.main, "a", "new, edited in the merge\n");
     commit(ctx, ctx.main);
     const landedSha = ctx.git(ctx.main, "rev-parse", "HEAD");
-    assert.match(update({ state: "merged", landedSha }).text, /edited while merging.*a\.txt/);
+    assert.match(update({ state: "merged", landedSha }).text, /edited or undone while merging.*a\.txt/);
     ctx.git(dir, "merge", "-q", "--ff-only", landedSha);
     assert.ok(ctx.keel(dir, "check", "--", "node", "check.mjs", "a.txt").ok);
     const merged = update({ state: "merged", landedSha });
     assert.ok(merged.ok, merged.text);
     assert.equal(audit(ctx).status, "complete");
+});
+
+test("a PR undone before it reaches the base branch does not count as merged", t => {
+    const ctx = repo(t);
+    ctx.plan([slice("a", { noPush: false })]);
+    const { worktreePath: dir, branch } = ctx.begin();
+    edit(dir, "a");
+    commit(ctx, dir);
+    assert.ok(ctx.done(dir, "node", "check.mjs", "a.txt").ok);
+    const update = fields => ctx.keel(ctx.main, "workitem", "update_slice", "demo", "--json", JSON.stringify({ sliceId: "a", coordinator: true,
+        expectedRevision: JSON.parse(ctx.keel(ctx.main, "workitem", "json", "demo").out).sliceRecords.a.revision, ...fields }));
+    assert.ok(update({ state: "pr_open", prNumber: 1 }).ok);
+    ctx.git(ctx.main, "switch", "-qc", "integration");
+    ctx.git(ctx.main, "merge", "-q", "--no-ff", "--no-edit", branch);
+    ctx.git(ctx.main, "revert", "--no-edit", branch);
+    ctx.git(ctx.main, "switch", "-q", "main");
+    ctx.git(ctx.main, "merge", "-q", "--no-ff", "--no-edit", "integration");
+    assert.match(update({ state: "merged", landedSha: ctx.git(ctx.main, "rev-parse", "HEAD") }).text, /undone while merging.*a\.txt/);
 });
 
 test("comparing with the old code never touches installed packages or runs other scripts", t => {
@@ -516,6 +534,49 @@ test("work lost in a later merge is noticed, even after a clean first one", t =>
     assert.notEqual(audit(ctx).status, "complete");
 });
 
+test("work dropped in a merge and then restored is finished again", t => {
+    const ctx = repo(t);
+    const [a, b] = twoFinished(ctx);
+    ctx.git(ctx.main, "merge", "-q", "--no-edit", a.branch);
+    ctx.git(ctx.main, "merge", "-q", "--no-edit", "-s", "ours", b.branch);
+    assert.notEqual(audit(ctx).status, "complete");
+    ctx.git(ctx.main, "restore", `--source=${b.branch}`, "b.txt");
+    commit(ctx, ctx.main);
+    const result = ctx.keel(ctx.main, "verify", "demo");
+    assert.ok(result.ok, result.text);
+    assert.equal(audit(ctx).status, "complete");
+});
+
+test("squashed work stays finished and tested together after cleanup and unrelated commits", t => {
+    const ctx = repo(t);
+    const works = twoFinished(ctx);
+    for (const work of works) { ctx.git(ctx.main, "merge", "-q", "--squash", work.branch); ctx.git(ctx.main, "commit", "-qm", "squash"); }
+    const result = ctx.keel(ctx.main, "verify", "demo");
+    assert.ok(result.ok, result.text);
+    for (const work of works) { ctx.git(ctx.main, "worktree", "remove", work.worktreePath); ctx.git(ctx.main, "branch", "-D", work.branch); }
+    ctx.git(ctx.main, "commit", "-q", "--allow-empty", "-m", "unrelated");
+    assert.equal(audit(ctx).status, "complete", JSON.stringify(audit(ctx).evidenceGaps));
+    assert.ok(!audit(ctx).untestedTogether?.length);
+});
+
+test("a squash may leave out a file that a later ticket removed", t => {
+    const ctx = repo(t);
+    ctx.plan([slice("a", { files: ["temp.txt"], verificationCmds: ["node --check check.mjs"] }), slice("b", { files: ["temp.txt", "b.txt"], dependsOn: ["a"] })]);
+    const a = ctx.begin();
+    writeFileSync(join(a.worktreePath, "temp.txt"), "temporary\n");
+    commit(ctx, a.worktreePath);
+    assert.ok(ctx.done(a.worktreePath, "node", "--check", "check.mjs").ok);
+    const b = ctx.begin();
+    rmSync(join(b.worktreePath, "temp.txt"));
+    edit(b.worktreePath, "b");
+    commit(ctx, b.worktreePath);
+    assert.ok(ctx.done(b.worktreePath, "node", "check.mjs", "b.txt").ok);
+    ctx.git(ctx.main, "merge", "-q", "--squash", b.branch);
+    ctx.git(ctx.main, "commit", "-qm", "squash");
+    for (const work of [b, a]) { ctx.git(ctx.main, "worktree", "remove", work.worktreePath); ctx.git(ctx.main, "branch", "-D", work.branch); }
+    assert.equal(audit(ctx).status, "complete", JSON.stringify(audit(ctx).evidenceGaps));
+});
+
 test("verify checks every ticket, not only the last in a chain", t => {
     const ctx = repo(t);
     ctx.plan([slice("a", { verificationCmds: ["node --check check.mjs"] }), slice("b", { dependsOn: ["a"], verificationCmds: ["node --check check.mjs"] })]);
@@ -535,7 +596,7 @@ test("verify checks every ticket, not only the last in a chain", t => {
 });
 
 test("ordinary ways of combining and moving on keep finished work complete", t => {
-    for (const combine of ["integration branch", "squashed and cleaned up", "squashed, cleaned up and later work", "later work on the same file"]) {
+    for (const combine of ["integration branch", "squashed", "squashed and cleaned up", "squashed, cleaned up and later work", "later work on the same file"]) {
         const ctx = repo(t);
         ctx.plan([slice("a"), slice("b", { files: ["a.txt", "b.txt"], dependsOn: ["a"], verificationCmds: ["node check.mjs a.txt b.txt"] })]);
         const a = ctx.begin();
@@ -550,7 +611,7 @@ test("ordinary ways of combining and moving on keep finished work complete", t =
         if (combine.startsWith("squashed")) {
             ctx.git(ctx.main, "merge", "-q", "--squash", b.branch);
             ctx.git(ctx.main, "commit", "-qm", "squashed");
-            for (const work of [b, a]) { ctx.git(ctx.main, "worktree", "remove", work.worktreePath); ctx.git(ctx.main, "branch", "-D", work.branch); }
+            if (combine !== "squashed") for (const work of [b, a]) { ctx.git(ctx.main, "worktree", "remove", work.worktreePath); ctx.git(ctx.main, "branch", "-D", work.branch); }
         } else {
             ctx.git(ctx.main, "switch", "-qc", "integration");
             ctx.git(ctx.main, "merge", "-q", "--no-ff", "--no-edit", b.branch);
