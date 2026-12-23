@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.2
+
+- `verify` saves nothing if the plan changes while it runs. Before, it could record a new check as passed without running it.
+- A test report closes only the job it came from. If several jobs were saved for one test, name yours with `prove --run`. A late report could erase a newer job. The audit lists jobs of finished tickets whose result nobody collected (`openJobs`).
+- A crash at any moment while taking or clearing a lock now clears itself. Two badly timed crashes could block a workstream for good. An unfinished lock from v0.7.1 or older is never removed automatically, because that Keel may still be using it. Keel says how to clear it.
+- If new tests cannot start on the old code, for example because they import something new, Keel says it cannot tell whether they would catch a mistake. It used to count that as proof.
+- Test projects such as `src/Foo.Tests/` are recognised.
+- The evaluation script fails if Keel stops refusing empty repositories.
+- A `request` that is not text is refused with a clear message, before a workstream is created.
+
 ## 0.7.1
 
 - `verify` can renew a ticket that an older Keel finished when its checkout is gone. Run it on an up-to-date base branch with `--review "<what you saw>"`. It runs that ticket's checks there, and refuses if none of the ticket's files changed since it started. Before, such a ticket waited forever.

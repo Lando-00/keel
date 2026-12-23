@@ -1,9 +1,8 @@
 import { createHash, randomBytes } from "node:crypto";
 import {
-    closeSync,
     existsSync,
+    linkSync,
     mkdirSync,
-    openSync,
     readdirSync,
     readFileSync,
     readlinkSync,
@@ -28,7 +27,7 @@ import { planResume, renderResume } from "./recovery-plan.mjs";
 import { auditCompletion } from "./completion.mjs";
 import { checkSource, combinedPlan, editedInMerge, finishLocal, localBase, missingFrom, needsRecheck, observeLocal, recheckLocal, recordRetry } from "./local-delivery.mjs";
 import { untestedInCommit, fingerprintLocal } from "./evidence.mjs";
-import { hashEvidence, normalizeTests, relaxations, stillOpen, unproven } from "./proof.mjs";
+import { hashEvidence, normalizeTests, relaxations, savedJobs, stillOpen, unproven, withJobs } from "./proof.mjs";
 import { mergeRequest, redact } from "./request.mjs";
 import { renderTicket } from "./ticket.mjs";
 import { observeGit, reconcile } from "./reconcile.mjs";
@@ -145,26 +144,54 @@ function processGone(pid) {
     }
 }
 
-// A crash leaves its lock behind. Remove it only when its process is gone from this machine.
-// Only one process may clean up at a time, so nobody can delete a live replacement lock.
-function clearDeadLock(lockPath, host) {
-    const dead = holder => Boolean(holder?.token) && holder.host === host && Boolean(holder.space) && holder.space === processSpace() && Number.isSafeInteger(holder.pid) && processGone(holder.pid);
-    if (!dead(readLockMeta(lockPath))) return false;
-    const guard = `${lockPath}.cleanup`;
+/** Creates a lock that is complete from the first moment, so a crash cannot leave one that names nobody. */
+function createLock(path, holder) {
+    const content = JSON.stringify(holder), ready = `${path}.${holder.token}.tmp`;
     try {
-        closeSync(openSync(guard, "wx"));
+        writeFileSync(ready, content, "utf8");
+        linkSync(ready, path);
+        return true;
     } catch (error) {
         if (error.code === "EEXIST") return false;
-        throw error;
+        // Some drives have no hard links.
+        try { writeFileSync(path, content, { flag: "wx" }); return true; } catch (failed) {
+            if (failed.code === "EEXIST") return false;
+            throw failed;
+        }
+    } finally {
+        try { unlinkSync(ready); } catch {}
     }
+}
+
+const lockHolder = token => ({ token, pid: process.pid, host: hostname(), space: processSpace(), createdAt: new Date().toISOString() });
+
+// A crash leaves its lock behind. Remove it only when its process is gone from this machine.
+// Only the holder of its clean-up lock may remove it, so nobody can delete a live replacement. A clean-up lock left by
+// another crash is removed the same way. A lock that names nobody may still be in use by an older Keel, so it stays.
+function clearDeadLock(path) {
+    const dead = () => {
+        const holder = readLockMeta(path);
+        return Boolean(holder?.token) && holder.host === hostname() && Boolean(holder.space) && holder.space === processSpace() && Number.isSafeInteger(holder.pid) && processGone(holder.pid);
+    };
+    if (!dead()) return false;
+    const guard = `${path}.cleanup`;
+    if (!createLock(guard, lockHolder(randomBytes(16).toString("hex")))) return clearDeadLock(guard);
     try {
-        if (!dead(readLockMeta(lockPath))) return false;
-        unlinkSync(lockPath);
+        if (!dead()) return false;
+        unlinkSync(path);
         return true;
     } finally {
         unlinkSync(guard);
     }
 }
+
+/** The lock files that name nobody, which only a person can judge. */
+function unnamedLocks(path) {
+    const found = [];
+    for (let file = path; existsSync(file); file += ".cleanup") if (!readLockMeta(file)?.token) found.push(file);
+    return found;
+}
+
 async function withFileLock(lockPath, fn, { timeoutMs } = {}) {
     mkdirSync(dirname(lockPath), { recursive: true });
     const effectiveTimeoutMs =
@@ -173,41 +200,19 @@ async function withFileLock(lockPath, fn, { timeoutMs } = {}) {
             : 5_000;
     const deadline = Date.now() + effectiveTimeoutMs;
     const token = randomBytes(16).toString("hex");
-    const host = hostname();
-
-    while (true) {
-        try {
-            const fd = openSync(lockPath, "wx");
-            try {
-                writeFileSync(
-                    fd,
-                    JSON.stringify({
-                        token,
-                        pid: process.pid,
-                        host,
-                        space: processSpace(),
-                        createdAt: new Date().toISOString(),
-                    }),
-                    "utf8",
-                );
-            } finally {
-                closeSync(fd);
-            }
-            break;
-        } catch (err) {
-            if (err.code !== "EEXIST") throw err;
-            if (clearDeadLock(lockPath, host)) continue;
-            if (Date.now() >= deadline) {
-                const holder = readLockMeta(lockPath);
-                const detail = holder
-                    ? ` held by pid=${holder.pid ?? "unknown"} token=${holder.token ?? "unknown"} createdAt=${holder.createdAt ?? "unknown"}`
-                    : "";
-                throw new Error(
-                    `Timed out acquiring lock '${lockPath}'${detail}. Stop all writers before removing an abandoned lock.`,
-                );
-            }
-            await new Promise((r) => setTimeout(r, 20));
+    while (!createLock(lockPath, lockHolder(token))) {
+        if (clearDeadLock(lockPath)) continue;
+        if (Date.now() >= deadline) {
+            const holder = readLockMeta(lockPath), unnamed = unnamedLocks(lockPath);
+            if (unnamed.length) throw new Error(`Timed out acquiring lock '${lockPath}'. An older Keel left it unfinished, or is still using it. Close the other Copilot sessions and Keel commands for this repository, then delete: ${unnamed.join(", ")}`);
+            const detail = holder
+                ? ` held by pid=${holder.pid ?? "unknown"} token=${holder.token ?? "unknown"} createdAt=${holder.createdAt ?? "unknown"}`
+                : "";
+            throw new Error(
+                `Timed out acquiring lock '${lockPath}'${detail}. Stop all writers before removing an abandoned lock.`,
+            );
         }
+        await new Promise((r) => setTimeout(r, 20));
     }
 
     try {
@@ -1355,11 +1360,12 @@ export async function ticketsToRecheck({ cwd = process.cwd(), ws, headSha }) {
 }
 
 /** Saves a recheck made on the base branch. Returns the tickets whose files never changed, which stay open. */
-export async function recordRecheck({ cwd = process.cwd(), checkout, slug, sliceIds, headSha, review, runs }) {
+export async function recordRecheck({ cwd = process.cwd(), checkout, slug, sliceIds, headSha, inForce, review, runs }) {
     const { root } = await resolveStoreRoot(cwd, { create: false });
     const dir = workstreamDir(root, slug);
     return withFileLock(join(dir, "workstream.lock"), async () => {
         const ws = loadMergedWorkstream(root, slug);
+        assertSamePlan(ws, inForce);
         const saved = [];
         for (const sliceId of sliceIds) {
             const { slice, record } = sliceRecord(ws, sliceId);
@@ -1378,9 +1384,18 @@ export async function recordRecheck({ cwd = process.cwd(), checkout, slug, slice
     });
 }
 
+/** Everything in the plan that decides what a run or a review means. */
+export const planInForce = ws => JSON.stringify([ws.baseBranch, ws.strategy?.proof ?? null, ws.strategy?.slices ?? []]);
+
+/** A result only answers the plan it was run for. */
+function assertSamePlan(ws, plan) {
+    if (planInForce(ws) !== plan) throw new Error("The plan changed while the checks ran, so nothing was saved. Run verify again.");
+}
+
 /** Notes the commit on which every ticket's checks passed together. */
-export function recordTogether({ cwd = process.cwd(), slug, headSha, agentTests = [], review }) {
+export function recordTogether({ cwd = process.cwd(), slug, headSha, inForce, agentTests = [], review }) {
     return mutateWorkstream({ cwd, slug, mutate(ws) {
+        assertSamePlan(ws, inForce);
         const plan = combinedPlan(ws), last = ws.together;
         // Running the commands again on the same work does not undo what someone already looked at.
         const seen = review ? redact(review) : last?.headSha === headSha && last.plan === plan ? last.review : undefined;
@@ -1389,8 +1404,8 @@ export function recordTogether({ cwd = process.cwd(), slug, headSha, agentTests 
 }
 
 /** Keeps a failed combined run in view until a later one passes. */
-export function recordTogetherFailed({ cwd = process.cwd(), slug, headSha, checks }) {
-    return mutateWorkstream({ cwd, slug, mutate(ws) { ws.together = { failed: { headSha, checks, at: new Date().toISOString() } }; } });
+export function recordTogetherFailed({ cwd = process.cwd(), slug, headSha, inForce, checks }) {
+    return mutateWorkstream({ cwd, slug, mutate(ws) { assertSamePlan(ws, inForce); ws.together = { failed: { headSha, checks, at: new Date().toISOString() } }; } });
 }
 
 /** Finished tickets whose work is not in this commit. */
@@ -1401,12 +1416,16 @@ export async function missingFromCommit({ cwd = process.cwd(), ws, headSha }) {
 /** Pins the code an agent is about to test, so a result cannot describe different code. */
 export function recordTestStart({ cwd = process.cwd(), testId, what, by, deployed, digest, headSha, run, ...target }) {
     return recordResult({ cwd, ...target }, ({ next, now }) => {
-        next.testing = { ...next.testing, [testId]: { what, by, ...(deployed ? { deployed } : {}), digest, headSha, at: now, ...(run ? { run } : {}) } };
+        // Another agent may have saved a job for the same code since this one looked.
+        const last = next.testing?.[testId];
+        const open = stillOpen(last, { what, by, deployed }, { digest, headSha }) ? last : null;
+        const jobs = [...new Set([...savedJobs(open), ...(run ? [run] : [])])];
+        next.testing = { ...next.testing, [testId]: { what, by, ...(deployed ? { deployed } : {}), digest, headSha, at: open?.at ?? now, ...withJobs(jobs) } };
     });
 }
 
 /** Keeps an agent's test result and its own copy of the evidence. */
-export function recordTestResult({ cwd = process.cwd(), entry, files, ...target }) {
+export function recordTestResult({ cwd = process.cwd(), entry, files, started, ...target }) {
     return recordResult({ cwd, ...target }, ({ next, slice, dir, now }) => {
         const stem = `receipts/${target.sliceId}-${next.revision}`;
         const evidence = files.map(({ url, name, data }, i) => {
@@ -1422,8 +1441,12 @@ export function recordTestResult({ cwd = process.cwd(), entry, files, ...target 
         const tests = [...next.tests ?? [], { ...saved, receipt: { path: `${stem}.json`, sha256: hashEvidence(report) } }];
         const latest = new Set((slice.prove ?? []).map(item => tests.findLast(test => test.id === item.id)));
         next.tests = tests.filter((test, i) => i >= tests.length - 50 || latest.has(test));
-        const { [entry.id]: _, ...open } = next.testing ?? {};
-        next.testing = open;
+        // Close only the job this report is about. The others may still bring a result.
+        const { [entry.id]: last, ...others } = next.testing ?? {};
+        const about = entry.run ?? started?.run;
+        const samePin = last?.digest === started?.digest && last?.what === started?.what && last?.by === started?.by && last?.headSha === started?.headSha;
+        const jobs = savedJobs(last).filter(job => job !== about);
+        next.testing = !last || (samePin && !jobs.length) ? others : { ...others, [entry.id]: samePin ? { ...last, run: undefined, earlier: undefined, ...withJobs(jobs) } : last };
     });
 }
 

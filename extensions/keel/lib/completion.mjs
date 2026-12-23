@@ -2,7 +2,7 @@ import { isValidGitOid, isValidSlug } from "./command.mjs";
 import { validateParallelFileFencing } from "./fencing.mjs";
 import { computeFrontier } from "./frontier.mjs";
 import { plannedChecks, showCommand } from "./checks.mjs";
-import { passedTests } from "./proof.mjs";
+import { passedTests, savedJobs, stillOpen } from "./proof.mjs";
 import { normalizeRecord } from "./state-machine.mjs";
 
 const text = value => typeof value === "string" && value.trim().length > 0;
@@ -74,10 +74,10 @@ function editing(rec) {
 
 export function auditCompletion(snapshot) {
     const { workstream: ws, observations, findings, frontier, policy } = snapshot ?? {};
-    const held = [], parked = [], evidenceGaps = [], nextActions = [], selfReported = [], agentTested = [], weakChecks = [], changedChecks = [], recheckedLater = [];
+    const held = [], parked = [], evidenceGaps = [], nextActions = [], selfReported = [], agentTested = [], weakChecks = [], changedChecks = [], recheckedLater = [], openJobs = [];
     const result = status => ({
         workstream: ws?.slug, status, humanOnly: status === "needs_input",
-        held, parked, evidenceGaps, nextActions, ...(nextSteps().length ? { nextSteps: nextSteps() } : {}), ...(recheckedLater.length ? { recheckedLater } : {}), ...(selfReported.length ? { selfReported } : {}),
+        held, parked, evidenceGaps, nextActions, ...(nextSteps().length ? { nextSteps: nextSteps() } : {}), ...(recheckedLater.length ? { recheckedLater } : {}), ...(openJobs.length ? { openJobs } : {}), ...(selfReported.length ? { selfReported } : {}),
         ...(agentTested.length ? { agentTested } : {}), ...(weakChecks.length ? { weakChecks } : {}), ...(changedChecks.length ? { changedChecks } : {}),
         ...(status === "complete" && observations.untestedTogether?.length ? { untestedTogether: observations.untestedTogether } : {}), 
         ...(status === "complete" && !observations.untestedTogether?.length && ws.together?.agentTests?.length
@@ -194,6 +194,11 @@ export function auditCompletion(snapshot) {
             if ((rec.localCompletion?.checksSource ?? rec.checks?.source) === "reported") selfReported.push(id);
             if (rec.localCompletion?.rechecked) recheckedLater.push({ sliceId: id, commit: rec.localCompletion.headSha, saw: rec.localCompletion.review });
             const source = rec.localCompletion?.digest ?? rec.checks?.sourceDigest;
+            // A finished ticket can still have a job whose result would reopen it.
+            for (const [test, started] of Object.entries(rec.testing ?? {})) {
+                const asked = slice.prove?.find(item => item.id === test);
+                if (stillOpen(started, asked, { digest: source, headSha: started.headSha }) && savedJobs(started).length) openJobs.push({ sliceId: id, test, jobs: savedJobs(started) });
+            }
             for (const argv of plannedChecks(slice)) {
                 const run = rec.runs?.findLast(item => item.digest === source && showCommand(item.argv) === showCommand(argv));
                 if (run?.weak) weakChecks.push({ sliceId: id, check: showCommand(argv) });

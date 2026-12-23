@@ -59,6 +59,10 @@ export function unproven({ storeDir, slice, record, digest, headSha, commands = 
         ...missingTests(slice, record, digest, { storeDir, headSha }).map(describeMissing)];
 }
 
+/** Links to every job saved for a started test, oldest first. */
+export const savedJobs = started => [...started?.earlier ?? [], ...(started?.run ? [started.run] : [])];
+export const withJobs = jobs => ({ ...(jobs.length ? { run: jobs.at(-1) } : {}), ...(jobs.length > 1 ? { earlier: jobs.slice(0, -1) } : {}) });
+
 /** A started test still stands only for the same code and the same question. */
 export function stillOpen(started, item, { digest, headSha }) {
     return Boolean(started && item) && started.digest === digest && started.what === item.what && started.by === item.by &&
@@ -98,10 +102,14 @@ function readEvidence(value, cwd) {
 /** Checks a report before it is stored. A pass needs more than a fail, because a fail costs nobody anything. */
 export function checkReport({ item, started, digest, headSha, report, cwd }) {
     const { result, how, expected, actual, where, build, tester, evidence = [] } = report;
+    const run = text(report.run) ? redact(report.run) : null;
     if (!RESULTS.includes(result)) throw new Error("Add --result pass, fail or unclear. Use unclear when you could not tell.");
     if (!started || started.what !== item.what || started.by !== item.by || Boolean(started.deployed) !== Boolean(item.deployed)) throw new Error(`Start with: test ${item.id}. It pins the code you are about to test.`);
     if (started.digest !== digest) throw new Error(`The ticket's files changed after this test started, so the result describes older code. Run test ${item.id} and try again.`);
     if (item.deployed && started.headSha !== headSha) throw new Error(`This ticket has a new commit since the test started. Deploy it, run test ${item.id} and test again.`);
+    const jobs = savedJobs(started);
+    if (run && !jobs.includes(run)) throw new Error(`Job ${run} was not saved for the current code, so its result may describe older code. Saved: ${jobs.join(", ") || "none"}.`);
+    if (!run && started.earlier?.length) throw new Error(`More than one job was saved for this test. Add --run with the one this result came from: ${jobs.join(", ")}.`);
     const needed = result === "pass" ? { how, expected, actual } : { how, actual };
     const missing = Object.entries(needed).filter(([, value]) => !text(value)).map(([key]) => `--${key}`);
     if (item.by === "independent" && !text(tester)) missing.push("--tester");
@@ -115,7 +123,7 @@ export function checkReport({ item, started, digest, headSha, report, cwd }) {
     }
     const clean = value => text(value) ? redact(value.trim()).slice(0, 4000) : null;
     return {
-        entry: { id: item.id, what: item.what, by: item.by, result, digest, headSha: started.headSha, startedAt: started.at,
+        entry: { id: item.id, what: item.what, by: item.by, result, digest, headSha: started.headSha, startedAt: started.at, ...(run ? { run } : {}),
             how: clean(how), expected: clean(expected), actual: clean(actual), where: clean(where) ?? "this checkout",
             ...(text(build) ? { build: clean(build) } : {}), ...(item.deployed ? { deployed: true } : {}), ...(text(tester) ? { tester: clean(tester) } : {}) },
         files: evidence.map(value => readEvidence(value, cwd)),

@@ -49,6 +49,7 @@ async function inventoryFor(slices, cwd) {
 
 export async function dispatchWorkstreamTool(args = {}, cwd = process.cwd(), adapter, userMessages) {
     const action = args.action || "status";
+    if (args.request != null && typeof args.request !== "string") throw new Error("'request' must be text: the user's own words about this goal.");
     // Read the conversation before starting work, and save it once the plan exists.
     const remember = async slug => {
         const spoken = userMessages ? await userMessages().catch(() => []) : [];
@@ -181,6 +182,9 @@ export async function dispatchWorkstreamTool(args = {}, cwd = process.cwd(), ada
             return [
                 `${result.workstream}: ${result.status}`,
                 ...result.evidenceGaps.map(gap => `${gap.sliceId ?? "workstream"}: ${gap.reason}`),
+                ...(result.nextSteps ?? []).map(item => `${item.sliceId}: ${item.next}`),
+                ...(result.openJobs ?? []).map(item => `${item.sliceId}: finished, but no result was collected for ${item.test}: ${item.jobs.join(", ")}`),
+                ...(result.recheckedLater ?? []).map(item => `${item.sliceId}: checked again on the base branch after its checkout was gone. Seen there: ${item.saw}`),
                 ...result.held.map(h => `${h.sliceId}: held (${h.deliveryStatus ?? "unknown"})`),
                 ...result.parked.map(p => `${p.sliceId}: parked (${p.reason})`),
                 ...(result.agentTested ?? []).map(item => `${item.sliceId}: ${item.test} was tested by ${item.by === "independent" ? `an independent agent (${item.tester})` : "the agent"}, not seen by Keel: ${item.actual}${item.linkOnly ? " (the evidence is only a link, which Keel did not open or keep)" : ""}`),

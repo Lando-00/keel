@@ -176,7 +176,7 @@ test("a long job survives a restart and is collected, not started again", t => {
     ctx.keel(dir, "test", "reads-well");
     assert.ok(ctx.keel(dir, "test", "reads-well", "--run", "https://ci.example/job/42").ok);
     const [found] = JSON.parse(ctx.keel(ctx.main, "workitem", "resume", "demo").out).interrupted;
-    assert.match(found.ticket, /already started: https:\/\/ci\.example\/job\/42/);
+    assert.match(found.ticket, /Already started for test reads-well: https:\/\/ci\.example\/job\/42\. Collect the result/);
     assert.match(ctx.keel(dir, "test", "reads-well").text, /Collect its result instead of starting another/);
     assert.ok(report(ctx, dir).ok);
     edit(dir, "a", "new code\n");
