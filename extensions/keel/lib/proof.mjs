@@ -61,7 +61,7 @@ export function unproven({ storeDir, slice, record, digest, headSha, commands = 
 
 /** A started test still stands only for the same code and the same question. */
 export function stillOpen(started, item, { digest, headSha }) {
-    return Boolean(started && item) && started.digest === digest && started.what === item.what &&
+    return Boolean(started && item) && started.digest === digest && started.what === item.what && started.by === item.by &&
         Boolean(started.deployed) === Boolean(item.deployed) && (!item.deployed || started.headSha === headSha);
 }
 
@@ -99,7 +99,7 @@ function readEvidence(value, cwd) {
 export function checkReport({ item, started, digest, headSha, report, cwd }) {
     const { result, how, expected, actual, where, build, tester, evidence = [] } = report;
     if (!RESULTS.includes(result)) throw new Error("Add --result pass, fail or unclear. Use unclear when you could not tell.");
-    if (!started || started.what !== item.what || Boolean(started.deployed) !== Boolean(item.deployed)) throw new Error(`Start with: test ${item.id}. It pins the code you are about to test.`);
+    if (!started || started.what !== item.what || started.by !== item.by || Boolean(started.deployed) !== Boolean(item.deployed)) throw new Error(`Start with: test ${item.id}. It pins the code you are about to test.`);
     if (started.digest !== digest) throw new Error(`The ticket's files changed after this test started, so the result describes older code. Run test ${item.id} and try again.`);
     if (item.deployed && started.headSha !== headSha) throw new Error(`This ticket has a new commit since the test started. Deploy it, run test ${item.id} and test again.`);
     const needed = result === "pass" ? { how, expected, actual } : { how, actual };

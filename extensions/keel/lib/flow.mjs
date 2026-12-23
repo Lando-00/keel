@@ -7,7 +7,7 @@ import { auditCarve } from "./carve.mjs";
 import { changedObjects, fingerprintLocal, untestedInCommit } from "./evidence.mjs";
 import { localBase, outsideChanges } from "./local-delivery.mjs";
 import {
-    amendOwnership, buildHandoffPacket, claimSlice, computeWorkstreamFrontier, getWorkstream, locateWorker, recordCheckRun, recordTestResult, recordTestStart, recordTogether, missingFromCommit,
+    amendOwnership, buildHandoffPacket, claimSlice, computeWorkstreamFrontier, getWorkstream, locateWorker, recordCheckRun, recordTestResult, recordTestStart, recordTogether, recordTogetherFailed, missingFromCommit,
     recordWorkerEvidence, releaseSlice, resumeWorkstream, updateSliceStatus,
 } from "./store.mjs";
 import { checkReport, describeMissing, missingTests, stillOpen } from "./proof.mjs";
@@ -216,7 +216,7 @@ export async function startTest({ cwd = process.cwd(), testId, run } = {}) {
         throw new Error("Commit your changes first. A deployed build is matched to its commit.");
     }
     const saved = redact(run ?? open?.run ?? "") || undefined;
-    await recordTestStart({ ...target, testId, what: item.what, deployed: item.deployed, digest, headSha: open?.headSha ?? headSha, run: saved });
+    await recordTestStart({ ...target, testId, what: item.what, by: item.by, deployed: item.deployed, digest, headSha: open?.headSha ?? headSha, run: saved });
     if (run) return `Saved. After a restart, Keel shows this job so its result can be collected: ${saved}`;
     const evidenceDir = join(storeDir, "evidence", slice.sliceId);
     mkdirSync(evidenceDir, { recursive: true });
@@ -365,7 +365,10 @@ export async function verifyTogether({ cwd = process.cwd(), slug, review, timeou
         const result = await runCheck(argv, { cwd: checkout, timeoutMs, echo });
         if (result.exitCode !== 0) failed.push(showCommand(argv));
     }
-    if (failed.length) return { passed: false, message: `These fail on the combined work: ${failed.join("; ")}` };
+    if (failed.length) {
+        await recordTogetherFailed({ cwd, slug: ws.slug, headSha, checks: failed });
+        return { passed: false, message: `These fail on the combined work: ${failed.join("; ")}. The workstream stays open until verify passes.` };
+    }
     const [now, left] = await state();
     if (now !== headSha || left) return { passed: false, message: "The checkout changed while the checks ran. Clean it up and run verify again." };
     await recordTogether({ cwd, slug: ws.slug, headSha, agentTests, review: review?.trim() });

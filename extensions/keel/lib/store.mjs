@@ -26,7 +26,7 @@ import { computeFrontier, resolveSliceBase, validateSliceGraph } from "./frontie
 import { resolveRunPolicy } from "./run-policy.mjs";
 import { planResume, renderResume } from "./recovery-plan.mjs";
 import { auditCompletion } from "./completion.mjs";
-import { checkSource, editedInMerge, finishLocal, localBase, missingFrom, observeLocal, recordRetry } from "./local-delivery.mjs";
+import { checkSource, combinedPlan, editedInMerge, finishLocal, localBase, missingFrom, observeLocal, recordRetry } from "./local-delivery.mjs";
 import { untestedInCommit, fingerprintLocal } from "./evidence.mjs";
 import { hashEvidence, normalizeTests, relaxations, stillOpen, unproven } from "./proof.mjs";
 import { mergeRequest, redact } from "./request.mjs";
@@ -1347,8 +1347,16 @@ export function recordCheckRun({ cwd = process.cwd(), run, log, ...target }) {
 /** Notes the commit on which every ticket's checks passed together. */
 export function recordTogether({ cwd = process.cwd(), slug, headSha, agentTests = [], review }) {
     return mutateWorkstream({ cwd, slug, mutate(ws) {
-        ws.together = { headSha, at: new Date().toISOString(), agentTests, ...(review ? { review: redact(review) } : {}) };
+        const plan = combinedPlan(ws), last = ws.together;
+        // Running the commands again on the same work does not undo what someone already looked at.
+        const seen = review ? redact(review) : last?.headSha === headSha && last.plan === plan ? last.review : undefined;
+        ws.together = { headSha, plan, at: new Date().toISOString(), agentTests, ...(seen ? { review: seen } : {}) };
     } });
+}
+
+/** Keeps a failed combined run in view until a later one passes. */
+export function recordTogetherFailed({ cwd = process.cwd(), slug, headSha, checks }) {
+    return mutateWorkstream({ cwd, slug, mutate(ws) { ws.together = { failed: { headSha, checks, at: new Date().toISOString() } }; } });
 }
 
 /** Finished tickets whose work is not in this commit. */
@@ -1357,9 +1365,9 @@ export async function missingFromCommit({ cwd = process.cwd(), ws, headSha }) {
 }
 
 /** Pins the code an agent is about to test, so a result cannot describe different code. */
-export function recordTestStart({ cwd = process.cwd(), testId, what, deployed, digest, headSha, run, ...target }) {
+export function recordTestStart({ cwd = process.cwd(), testId, what, by, deployed, digest, headSha, run, ...target }) {
     return recordResult({ cwd, ...target }, ({ next, now }) => {
-        next.testing = { ...next.testing, [testId]: { what, ...(deployed ? { deployed } : {}), digest, headSha, at: now, ...(run ? { run } : {}) } };
+        next.testing = { ...next.testing, [testId]: { what, by, ...(deployed ? { deployed } : {}), digest, headSha, at: now, ...(run ? { run } : {}) } };
     });
 }
 

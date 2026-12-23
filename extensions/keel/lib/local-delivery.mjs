@@ -196,14 +196,29 @@ async function unownedCommits(cwd, slice, from, to) {
     return pathsOutsideFence(slice, changes.stdout.split("\0").filter(Boolean));
 }
 
+/** Changes that a finished later ticket made to this ticket's files, and tested. */
+async function withoutLaterWork(ws, slice, repo, { merge, paths }) {
+    const later = new Set([slice.sliceId]);
+    for (const id of later) for (const other of ws.strategy.slices) if (other.dependsOn?.includes(id)) later.add(other.sliceId);
+    later.delete(slice.sliceId);
+    const tested = [...later].map(id => ws.sliceRecords[id]?.localCompletion).filter(done => done?.status === "current").flatMap(done => done.files ?? []);
+    const left = [];
+    for (const path of paths) {
+        const versions = tested.filter(([name]) => name === path);
+        const matches = await Promise.all(versions.map(version => commitHas(repo, merge, [version])));
+        if (!matches.some(Boolean)) left.push(path);
+    }
+    return left;
+}
+
 async function observeCompletion({ ws, slice, record, observed, storeDir, repo, target }) {
     const done = record.localCompletion;
     const stale = { localStatus: "stale" };
     // The checkout and branches may be gone once the work is in the base branch.
     const landed = { localStatus: "current", localLanded: true, localReady: true, problems: [] };
-    const land = async sha => (await changedByMerge(repo, slice, sha, target)).length ? stale : landed;
+    const land = async sha => (await withoutLaterWork(ws, slice, repo, await mergeChanges(repo, slice, sha, target))).length ? stale : landed;
     if (done.status !== "current") return stale;
-    if (unproven({ storeDir, slice, record, digest: done.digest, commands: ["observed", "agent"].includes(done.checksSource) }).length) return stale;
+    if (unproven({ storeDir, slice, record, digest: done.digest, headSha: observed.headSha ?? done.headSha, commands: ["observed", "agent"].includes(done.checksSource) }).length) return stale;
     if (!await keptReceipt(storeDir, done)) return stale;
     const head = observed.headSha;
     // The merged branch must hold exactly what was tested. Later commits on it were not.
@@ -236,6 +251,9 @@ async function observeCompletion({ ws, slice, record, observed, storeDir, repo, 
         ...(observed.dirty ? { unrelatedPaths: await outsideChanges(cwd, slice, done.baseSha) } : {}) };
 }
 
+/** What a combined run covers. If the plan changes, the run no longer answers it. */
+export const combinedPlan = ws => JSON.stringify((ws.strategy?.slices ?? []).map(({ sliceId, verificationCmds, prove }) => [sliceId, verificationCmds ?? [], prove ?? []]));
+
 /** Tickets that no other ticket builds on. Together they hold all the work. */
 function lastTickets(ws) {
     const slices = ws.strategy?.slices ?? [];
@@ -245,13 +263,16 @@ function lastTickets(ws) {
 
 /** Finished tickets whose work a commit does not contain. */
 export async function missingFrom(ws, observations, tested) {
-    const checked = await Promise.all(lastTickets(ws).map(async ({ sliceId }) => {
+    const checked = await Promise.all(lastTickets(ws).map(async slice => {
+        const { sliceId } = slice;
         const record = ws.sliceRecords[sliceId];
         const observed = observations.slices[sliceId] ?? {};
         const repo = record.attempt?.preflight?.repoRoot ?? observed.worktreePath;
         if (observed.localLanded && tested === observations.baseSha) return null;
         const sha = record.landedSha ?? record.localCompletion?.headSha ?? record.checks?.verifiedHeadSha ?? (observed.localReady ? observed.headSha : null);
-        return Boolean(repo) && await descends(repo, sha, tested) ? null : sliceId;
+        // A merge can include a commit and still drop or change what it did.
+        const included = Boolean(repo) && await descends(repo, sha, tested) && !(await changedByMerge(repo, slice, sha, tested)).length;
+        return included ? null : sliceId;
     }));
     return checked.filter(Boolean);
 }
@@ -260,8 +281,8 @@ export async function missingFrom(ws, observations, tested) {
 async function untestedTogether(ws, observations) {
     const ends = lastTickets(ws).filter(slice => ws.sliceRecords[slice.sliceId]?.implementation === "done").map(slice => slice.sliceId);
     if (ends.length < 2) return [];
-    const tested = ws.together?.headSha;
-    return tested && !(await missingFrom(ws, observations, tested)).length ? [] : ends;
+    const { headSha: tested, plan } = ws.together ?? {};
+    return tested && plan === combinedPlan(ws) && !(await missingFrom(ws, observations, tested)).length ? [] : ends;
 }
 
 export async function observeLocal(ws, observations, storeDir) {
@@ -271,7 +292,7 @@ export async function observeLocal(ws, observations, storeDir) {
         if (!observed) continue;
         const { source, sourceDigest } = record?.checks ?? {};
         if (record?.verification === "passed" && record.pr !== "merged" && sourceDigest) {
-            const missing = unproven({ storeDir, slice, record, digest: sourceDigest, commands: ["observed", "agent"].includes(source) });
+            const missing = unproven({ storeDir, slice, record, digest: sourceDigest, headSha: observed.headSha ?? record.checks.verifiedHeadSha, commands: ["observed", "agent"].includes(source) });
             if (missing.length) observed.checksOutdated = missing;
         }
         if (!record?.localCompletion) continue;

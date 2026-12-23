@@ -169,6 +169,7 @@ export function auditCompletion(snapshot) {
         if (finding.code !== "orphan_worktree") blocked.add(finding.sliceId ?? null);
     }
     if (!isValidGitOid(observations.baseSha)) gap(null, "base_unknown");
+    if (ws.together?.failed) gap(null, "combined_check_failed");
     if (explore) {
         if (!Array.isArray(ws.empiricalFacts) || !ws.empiricalFacts.some(f => text(f?.claim) && text(f.evidence))) {
             gap(null, "missing_findings");

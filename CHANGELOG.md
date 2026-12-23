@@ -12,7 +12,7 @@
 - `open` accepts tickets, so a plan takes one call. `begin` reserves a ticket, prepares its checkout and returns the instructions.
 - Finished work reopens if its check later fails, its plan changes, or untested commits are added. Run `done` again to finish it.
 - Work is refused when its commit lacks a file that was tested, such as one Git ignores, or when a merge leaves the finished version behind.
-- Tickets can pass alone and still break each other. The audit says when they were not tested together, and `verify` runs every check on the combined work once all of it is there.
+- Tickets can pass alone and still break each other. The audit says when they were not tested together, and `verify` runs every check on the combined work once all of it is there. If that fails, the work stays open until it passes.
 - The audit shows when a ticket edited the script that checks it.
 - If files are written while a check runs, Keel asks for one more run.
 - Checks refuse common package installs and inline shell commands, because your command approval sees only the outer Keel command. A timeout stops everything the check started.
@@ -45,7 +45,7 @@
 - Keel saves your request in your own words and puts it in every ticket. A new agent no longer works from another agent's summary.
 - After a restart, a new agent can carry on in the same checkout.
 - Local-only tickets can build on each other. Before, a dependent local ticket waited forever.
-- Merging one local ticket no longer strands the others. Finished work stays finished after you merge it and delete its checkout and branch.
+- Merging one local ticket no longer strands the others, and a ticket may improve a file its parent finished. Finished work stays finished after you merge it and delete its checkout and branch.
 - Several workstreams can finish in the same repository, and no two tickets share a checkout.
 - A stopped ticket or failed launch can be started again. An upgrade no longer blocks finished work.
 - A lock left by a crashed process clears itself.

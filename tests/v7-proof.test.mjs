@@ -387,3 +387,109 @@ test("package commands can name a package in a larger repository", () => {
         assert.throws(() => assertCheckOnly(argv), undefined, argv.join(" "));
     }
 });
+
+function twoFinished(ctx, checks = id => [`node check.mjs ${id}.txt`]) {
+    ctx.plan(["a", "b"].map(id => slice(id, { verificationCmds: checks(id) })));
+    return ["a", "b"].map(id => {
+        const work = ctx.begin("--slice", id);
+        edit(work.worktreePath, id);
+        commit(ctx, work.worktreePath);
+        const done = ctx.done(work.worktreePath, ...checks(id)[0].split(" "));
+        assert.ok(done.ok, done.text);
+        return work;
+    });
+}
+
+test("a failed combined run counts until a later one passes, and a changed plan needs a new one", t => {
+    const ctx = repo(t);
+    const flag = join(ctx.root, "status");
+    writeFileSync(flag, "0");
+    writeFileSync(join(ctx.main, "outside.mjs"), `import { readFileSync } from "node:fs";\nprocess.exitCode = Number(readFileSync(${JSON.stringify(flag)}, "utf8"));\n`);
+    commit(ctx, ctx.main);
+    for (const work of twoFinished(ctx, id => [`node outside.mjs ${id}`])) ctx.git(ctx.main, "merge", "-q", "--no-edit", work.branch);
+    const verify = () => ctx.keel(ctx.main, "verify", "demo");
+    assert.ok(verify().ok);
+    assert.equal(audit(ctx).status, "complete");
+    writeFileSync(flag, "1");
+    assert.equal(verify().ok, false);
+    assert.ok(audit(ctx).evidenceGaps.some(gap => gap.reason === "combined_check_failed"));
+    assert.notEqual(audit(ctx).status, "complete");
+    writeFileSync(flag, "0");
+    assert.ok(verify().ok);
+    assert.equal(audit(ctx).status, "complete");
+});
+
+test("a merge that dropped a ticket's work does not verify", t => {
+    const ctx = repo(t);
+    const [a, b] = twoFinished(ctx, id => [`node --check check.mjs ${id}`]);
+    ctx.git(ctx.main, "merge", "-q", a.branch);
+    ctx.git(ctx.main, "merge", "-q", "--no-edit", "-s", "ours", b.branch);
+    const result = ctx.keel(ctx.main, "verify", "demo");
+    assert.equal(result.ok, false);
+    assert.match(result.text, /does not contain: b\./);
+});
+
+test("a new commit after done reopens a deployed test", t => {
+    const ctx = repo(t);
+    ctx.plan([slice("a", { verificationCmds: [], prove: [item({ deployed: true })] })]);
+    const { worktreePath: dir, branch } = ctx.begin();
+    edit(dir, "a");
+    commit(ctx, dir);
+    ctx.keel(dir, "test", "reads-well");
+    assert.ok(report(ctx, dir, { build: ctx.git(dir, "rev-parse", "HEAD") }).ok);
+    assert.ok(ctx.done(dir).ok);
+    ctx.git(dir, "commit", "-q", "--allow-empty", "-m", "Later");
+    assert.notEqual(audit(ctx).status, "complete");
+    ctx.git(dir, "reset", "-q", "--hard", "HEAD~1");
+    ctx.git(ctx.main, "merge", "-q", branch);
+    ctx.git(ctx.main, "worktree", "remove", dir);
+    ctx.git(ctx.main, "branch", "-D", branch);
+    assert.equal(audit(ctx).status, "complete");
+});
+
+test("a job started by the worker does not become an independent one", t => {
+    const ctx = repo(t);
+    ctx.plan([slice("a", { verificationCmds: [], prove: [item()] })]);
+    const { worktreePath: dir } = ctx.begin();
+    edit(dir, "a");
+    ctx.keel(dir, "test", "reads-well");
+    ctx.keel(dir, "test", "reads-well", "--run", "job-42");
+    assert.ok(plainWork(ctx)("set_strategy", { slices: [slice("a", { verificationCmds: [], prove: [item({ by: "independent" })] })] }).ok);
+    assert.doesNotMatch(JSON.parse(ctx.keel(ctx.main, "workitem", "resume", "demo").out).interrupted[0].ticket, /job-42/);
+    assert.match(report(ctx, dir, { tester: "the worker" }).text, /Start with: test reads-well/);
+});
+
+test("repeating verify keeps the combined review while nothing changed", t => {
+    const ctx = repo(t);
+    ctx.plan([slice("a"), slice("b", { verificationCmds: [], prove: [item()] })]);
+    const [a, b] = [ctx.begin("--slice", "a"), ctx.begin("--slice", "b")];
+    for (const [work, id] of [[a, "a"], [b, "b"]]) { edit(work.worktreePath, id); commit(ctx, work.worktreePath); }
+    assert.ok(ctx.done(a.worktreePath, "node", "check.mjs", "a.txt").ok);
+    ctx.keel(b.worktreePath, "test", "reads-well");
+    assert.ok(report(ctx, b.worktreePath).ok);
+    assert.ok(ctx.done(b.worktreePath).ok);
+    for (const work of [a, b]) ctx.git(ctx.main, "merge", "-q", "--no-edit", work.branch);
+    assert.ok(ctx.keel(ctx.main, "verify", "demo", "--review", "Read together").ok);
+    assert.ok(ctx.keel(ctx.main, "verify", "demo").ok);
+    assert.equal(audit(ctx).repeatedTogether, "Read together");
+    edit(ctx.main, "c", "something new\n");
+    commit(ctx, ctx.main);
+    assert.ok(ctx.keel(ctx.main, "verify", "demo").ok);
+    assert.deepEqual(audit(ctx).notRepeatedTogether, ["b: reads-well"]);
+});
+
+test("a ticket that improves its parent's file does not reopen the parent when merged", t => {
+    const ctx = repo(t);
+    ctx.plan([slice("a"), slice("b", { files: ["a.txt", "b.txt"], dependsOn: ["a"], verificationCmds: ["node check.mjs a.txt b.txt"] })]);
+    const a = ctx.begin();
+    edit(a.worktreePath, "a");
+    commit(ctx, a.worktreePath);
+    assert.ok(ctx.done(a.worktreePath, "node", "check.mjs", "a.txt").ok);
+    const b = ctx.begin();
+    edit(b.worktreePath, "a", "new and improved\n");
+    edit(b.worktreePath, "b");
+    commit(ctx, b.worktreePath);
+    assert.ok(ctx.done(b.worktreePath, "node", "check.mjs", "a.txt", "b.txt").ok);
+    ctx.git(ctx.main, "merge", "-q", "--no-ff", "--no-edit", b.branch);
+    assert.equal(audit(ctx).status, "complete", JSON.stringify(audit(ctx).evidenceGaps));
+});
