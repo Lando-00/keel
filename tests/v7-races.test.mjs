@@ -98,6 +98,10 @@ test("jobs saved at the same moment are both kept, and stay visible after the ti
     assert.ok(ctx.keel(dir, "prove", "look", "--result", "pass", "--how", "ran", "--expected", "ok", "--actual", "ok", "--evidence", join(ctx.root, "seen.txt"), "--run", "job-1").ok);
     assert.ok(ctx.done(dir).ok);
     assert.deepEqual(JSON.parse(ctx.keel(ctx.main, "workitem", "audit", "demo").out).openJobs, [{ sliceId: "a", test: "look", jobs: ["job-2"] }]);
+    const text = () => ctx.keel(ctx.main, "workitem", "audit", "demo", "--json", '{"format":"text"}').text;
+    assert.match(text(), /no result was collected for look: job-2/);
+    ctx.keel(ctx.main, "workitem", "set_strategy", "demo", "--json", JSON.stringify({ reason: "Not needed", slices: [slice("a", { verificationCmds: [] })] }));
+    assert.doesNotMatch(text(), /job-2/, "a test nobody asks for has no open jobs");
 });
 
 test("a crash at any step of taking or clearing a lock clears itself", t => {

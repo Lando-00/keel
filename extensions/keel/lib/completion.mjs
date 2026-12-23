@@ -2,7 +2,7 @@ import { isValidGitOid, isValidSlug } from "./command.mjs";
 import { validateParallelFileFencing } from "./fencing.mjs";
 import { computeFrontier } from "./frontier.mjs";
 import { plannedChecks, showCommand } from "./checks.mjs";
-import { passedTests, savedJobs } from "./proof.mjs";
+import { passedTests, savedJobs, stillOpen } from "./proof.mjs";
 import { normalizeRecord } from "./state-machine.mjs";
 
 const text = value => typeof value === "string" && value.trim().length > 0;
@@ -196,7 +196,8 @@ export function auditCompletion(snapshot) {
             const source = rec.localCompletion?.digest ?? rec.checks?.sourceDigest;
             // A finished ticket can still have a job whose result would reopen it.
             for (const [test, started] of Object.entries(rec.testing ?? {})) {
-                if (started.digest === source && savedJobs(started).length) openJobs.push({ sliceId: id, test, jobs: savedJobs(started) });
+                const asked = slice.prove?.find(item => item.id === test);
+                if (stillOpen(started, asked, { digest: source, headSha: started.headSha }) && savedJobs(started).length) openJobs.push({ sliceId: id, test, jobs: savedJobs(started) });
             }
             for (const argv of plannedChecks(slice)) {
                 const run = rec.runs?.findLast(item => item.digest === source && showCommand(item.argv) === showCommand(argv));
