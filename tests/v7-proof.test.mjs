@@ -687,7 +687,7 @@ test("verify renews work an older Keel finished once its checkout is gone, and o
     assert.notEqual(audit(ctx).status, "complete");
 
     ctx.git(ctx.main, "switch", "-qc", "elsewhere", "HEAD~1");
-    assert.match(verify("--review", "Looked").text, /includes it/);
+    assert.match(verify("--review", "Looked").text, /latest commit of main/);
     ctx.git(ctx.main, "switch", "-q", "main");
 
     edit(ctx.main, "b");
@@ -698,6 +698,68 @@ test("verify renews work an older Keel finished once its checkout is gone, and o
     ctx.git(ctx.main, "commit", "-q", "--allow-empty", "-m", "later");
     assert.equal(audit(ctx).status, "complete", JSON.stringify(audit(ctx).evidenceGaps));
     assert.deepEqual(audit(ctx).recheckedLater.map(item => [item.sliceId, item.saw]), [["a", "Both files say new"], ["b", "Both files say new"]]);
+});
+
+const renewed = (ctx, extra) => {
+    ctx.plan([slice("a", extra)]);
+    const a = ctx.begin();
+    edit(a.worktreePath, "a");
+    commit(ctx, a.worktreePath);
+    assert.ok(ctx.done(a.worktreePath, "node", "check.mjs", "a.txt").ok);
+    ctx.git(ctx.main, "merge", "-q", a.branch);
+    finishedByOlderKeel(ctx, a, "a");
+    const result = ctx.keel(ctx.main, "verify", "demo", "--review", "a is new");
+    assert.ok(result.ok, result.text);
+};
+
+test("a recheck away from the tip of the base branch is refused and saves nothing", t => {
+    const ctx = repo(t);
+    ctx.plan([slice("a")]);
+    const a = ctx.begin();
+    edit(a.worktreePath, "a");
+    commit(ctx, a.worktreePath);
+    assert.ok(ctx.done(a.worktreePath, "node", "check.mjs", "a.txt").ok);
+    finishedByOlderKeel(ctx, a, "a");
+    ctx.git(ctx.main, "switch", "-qc", "integration");
+    edit(ctx.main, "a");
+    commit(ctx, ctx.main);
+    assert.match(ctx.keel(ctx.main, "verify", "demo", "--review", "a is new").text, /latest commit of main/);
+    ctx.git(ctx.main, "switch", "-q", "main");
+    ctx.git(ctx.main, "merge", "-q", "--no-ff", "-s", "ours", "--no-edit", "integration");
+    assert.notEqual(audit(ctx).status, "complete");
+});
+
+test("a renewed ticket follows a changed plan, and can be checked again", t => {
+    const ctx = repo(t);
+    renewed(ctx, { verificationCmds: [] });
+    const replan = (...verificationCmds) => ctx.keel(ctx.main, "workitem", "set_strategy", "demo", "--json", JSON.stringify({ reason: "More checks", slices: [slice("a", { verificationCmds })] }));
+    assert.equal(audit(ctx).status, "complete");
+    replan("node check.mjs b.txt");
+    assert.notEqual(audit(ctx).status, "complete");
+    assert.match(ctx.keel(ctx.main, "verify", "demo", "--review", "a is new").text, /These fail on main/);
+    replan("node check.mjs a.txt", "node --check check.mjs");
+    const result = ctx.keel(ctx.main, "verify", "demo", "--review", "a is still new");
+    assert.ok(result.ok, result.text);
+    assert.equal(audit(ctx).status, "complete");
+});
+
+test("reviewing a renewed ticket does not vouch for another ticket's agent test", t => {
+    const ctx = repo(t);
+    ctx.plan([slice("a"), slice("b", { verificationCmds: [], prove: [item()] })]);
+    const a = ctx.begin(), b = ctx.begin();
+    for (const [work, id] of [[a, "a"], [b, "b"]]) { edit(work.worktreePath, id); commit(ctx, work.worktreePath); }
+    assert.ok(ctx.done(a.worktreePath, "node", "check.mjs", "a.txt").ok);
+    ctx.keel(b.worktreePath, "test", "reads-well");
+    assert.ok(report(ctx, b.worktreePath).ok);
+    assert.ok(ctx.done(b.worktreePath).ok);
+    for (const work of [a, b]) ctx.git(ctx.main, "merge", "-q", "--no-edit", work.branch);
+    finishedByOlderKeel(ctx, a, "a");
+    const result = ctx.keel(ctx.main, "verify", "demo", "--review", "Checked a.txt only");
+    assert.ok(result.ok, result.text);
+    assert.match(result.text, /not repeated on the combined work: b: reads-well/);
+    assert.deepEqual(audit(ctx).notRepeatedTogether, ["b: reads-well"]);
+    assert.ok(ctx.keel(ctx.main, "verify", "demo", "--review", "Read b again").ok);
+    assert.equal(audit(ctx).repeatedTogether, "Read b again");
 });
 
 test("a check that passes anyway cannot renew older work that never reached the base branch", t => {

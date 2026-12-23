@@ -265,10 +265,10 @@ async function findDelivered(cwd, ws, slice, done, target) {
 
 /**
  * Work finished before Keel saved which files it held, whose checkout is gone. Nothing recorded can show that it reached
- * the base branch, so someone has to look, and its checks have to pass there.
+ * the base branch, so someone has to look, and its checks have to pass there. A renewed ticket goes the same way if its plan changes.
  */
 export const needsRecheck = (record, observed) => record?.implementation === "done" && record.pr === "none" && !record.parked &&
-    Boolean(record.localCompletion) && !record.localCompletion.files && observed?.localStatus === "stale" && !sameCheckout(record, observed);
+    Boolean(record.localCompletion) && (!record.localCompletion.files || record.localCompletion.rechecked) && observed?.localStatus === "stale" && !sameCheckout(record, observed);
 
 /** The result of a recheck on the base branch, or null when none of the ticket's files changed since it started. */
 export async function recheckLocal({ cwd, slice, record, headSha, review, receipt }) {
@@ -296,7 +296,7 @@ async function observeCompletion({ ws, slice, record, observed, storeDir, repo, 
     const landed = { localStatus: "current", localLanded: true, localReady: true, problems: [] };
     const land = async sha => await delivered(repo, ws, slice, done, sha, target) ? landed : stale;
     if (done.status !== "current") return stale;
-    if (unproven({ storeDir, slice, record, digest: done.digest, headSha: observed.headSha ?? done.headSha, commands: ["observed", "agent"].includes(done.checksSource) }).length) return stale;
+    if (unproven({ storeDir, slice, record, digest: done.digest, headSha: observed.headSha ?? done.headSha, commands: done.rechecked || ["observed", "agent"].includes(done.checksSource) }).length) return stale;
     if (!await keptReceipt(storeDir, done)) return stale;
     // It was checked on the base branch itself, so its old branch no longer matters.
     if (done.rechecked && repo && await descends(repo, done.headSha, target)) return landed;

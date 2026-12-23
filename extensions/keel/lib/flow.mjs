@@ -365,7 +365,7 @@ export async function verifyTogether({ cwd = process.cwd(), slug, review, timeou
         clean();
         const names = old.slices.map(slice => slice.sliceId).join(", ");
         const stop = message => ({ passed: false, message });
-        if (!old.upToDate) return stop(`The checkouts of ${names} are gone, so they are checked on ${ws.baseBranch}. Run verify there, or on a branch that includes it.`);
+        if (!old.atTip) return stop(`The checkouts of ${names} are gone, so their work has to be on ${ws.baseBranch}. Run verify at the latest commit of ${ws.baseBranch}.`);
         const asked = old.slices.filter(slice => slice.prove?.length || slice.carveRequired).map(slice => slice.sliceId);
         if (asked.length) return stop(`${asked.join(", ")} also needs an agent's test or a prototype check, which verify cannot repeat. Recreate its checkout at the recorded path and branch, then run done there.`);
         if (!review?.trim()) return stop(`An older Keel finished ${names} without saving which files it tested, and the checkouts are gone. Check that this work is in ${ws.baseBranch}, then run verify again with --review "<what you saw>".`);
@@ -399,7 +399,9 @@ export async function verifyTogether({ cwd = process.cwd(), slug, review, timeou
     }
     const [now, left] = await state();
     if (now !== headSha || left) return { passed: false, message: "The checkout changed while the checks ran. Clean it up and run verify again." };
-    const { together } = await recordTogether({ cwd, slug: ws.slug, headSha, agentTests, review: review?.trim() });
+    const { together } = await recordTogether({ cwd, slug: ws.slug, headSha, agentTests,
+        // That review was about the renewed tickets. It says nothing about another ticket's test.
+        review: rechecked && agentTests.length ? undefined : review?.trim() });
     const passed = rechecked + (checks.length ? `All ${checks.length} checks pass together at ${headSha.slice(0, 7)}.` : `Recorded for ${headSha.slice(0, 7)}.`);
     return { passed: true, message: agentTests.length && !together.review ? `${passed}\nAgent tests were not repeated on the combined work: ${agentTests.join(", ")}. If other tickets could affect them, test again here and run verify with --review "<what you saw>".` : passed };
 }

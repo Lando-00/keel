@@ -1347,11 +1347,11 @@ export function recordCheckRun({ cwd = process.cwd(), run, log, ...target }) {
     });
 }
 
-/** Finished tickets that only a fresh check on the base branch can vouch for, and whether this commit includes that branch. */
+/** Finished tickets that only a fresh check on the base branch can vouch for, and whether this commit is the tip of that branch. */
 export async function ticketsToRecheck({ cwd = process.cwd(), ws, headSha }) {
     const live = await observeLiveGit(cwd, ws);
     const slices = (ws.strategy?.slices ?? []).filter(({ sliceId }) => needsRecheck(ws.sliceRecords[sliceId], live.slices[sliceId]));
-    return { slices, upToDate: Boolean(slices.length) && await isGitAncestor(cwd, live.baseSha, headSha) };
+    return { slices, atTip: live.baseSha === headSha };
 }
 
 /** Saves a recheck made on the base branch. Returns the tickets whose files never changed, which stay open. */
