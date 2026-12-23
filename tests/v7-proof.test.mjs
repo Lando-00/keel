@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
+import { assertCheckOnly } from "../extensions/keel/lib/checks.mjs";
 import { redact } from "../extensions/keel/lib/request.mjs";
 import { dispatchWorkstreamTool } from "../extensions/keel/lib/tools.mjs";
 import { isLocalTest } from "../extensions/keel/lib/weak-check.mjs";
@@ -268,11 +269,14 @@ test("tickets that pass alone are tested together before the audit stops mention
         assert.ok(ctx.done(work.worktreePath, "node", "check.mjs", `${id}.txt`).ok);
     }
     assert.deepEqual(audit(ctx).untestedTogether, ["a", "b"]);
-    assert.match(ctx.keel(a.worktreePath, "verify", "demo").text, /fail on the combined work: node check\.mjs b\.txt/);
+    assert.match(ctx.keel(a.worktreePath, "verify", "demo").text, /does not contain: b\./);
     for (const work of [a, b]) ctx.git(ctx.main, "merge", "-q", "--no-edit", work.branch);
     const together = ctx.keel(ctx.main, "verify", "demo");
     assert.match(together.text, /2 checks pass together/);
     assert.equal(audit(ctx).untestedTogether, undefined);
+    edit(ctx.main, "b", "broken together\n");
+    commit(ctx, ctx.main);
+    assert.match(ctx.keel(ctx.main, "verify", "demo").text, /fail on the combined work: node check\.mjs b\.txt/);
 });
 
 test("a worker that edits its own check, or files that move during a check, are noticed", t => {
@@ -287,4 +291,99 @@ test("a worker that edits its own check, or files that move during a check, are 
     assert.match(ctx.keel(dir, "check", "--", "node", "touch.mjs").text, /written while it ran/);
     assert.ok(ctx.done(dir, "node", "touch.mjs").ok, "a check that always rewrites files is accepted the second time");
     assert.deepEqual(audit(ctx).changedChecks.map(entry => entry.files), [["check.mjs"]]);
+});
+
+const plainWork = ctx => (action, fields) => ctx.keel(ctx.main, "workitem", action, "demo", "--json", JSON.stringify(fields));
+
+test("a check started from a subfolder never runs a different program", t => {
+    const ctx = repo(t);
+    mkdirSync(join(ctx.main, "pkg"));
+    writeFileSync(join(ctx.main, "pkg", "check.mjs"), "process.exit(1);\n");
+    writeFileSync(join(ctx.main, "check.mjs"), "process.exit(0);\n");
+    commit(ctx, ctx.main);
+    ctx.plan([slice("a", { files: ["pkg/a.txt"], verificationCmds: ["node check.mjs"] })]);
+    const { worktreePath: dir } = ctx.begin();
+    writeFileSync(join(dir, "pkg", "a.txt"), "new\n");
+    const nested = ctx.done(join(dir, "pkg"), "node", "check.mjs");
+    assert.equal(nested.ok, false);
+    assert.match(nested.text, /run from the top of the checkout/);
+    assert.ok(ctx.done(dir, "node", "check.mjs").ok);
+});
+
+test("a saved job cannot answer a question that changed after it started", t => {
+    const ctx = repo(t);
+    ctx.plan([slice("a", { verificationCmds: [], prove: [item({ what: "Is it English?" })] })]);
+    const { worktreePath: dir } = ctx.begin();
+    edit(dir, "a");
+    ctx.keel(dir, "test", "reads-well");
+    ctx.keel(dir, "test", "reads-well", "--run", "job-42");
+    assert.ok(plainWork(ctx)("set_strategy", { reason: "Reworded", slices: [slice("a", { verificationCmds: [], prove: [item({ what: "Is it French?" })] })] }).ok);
+    const [found] = JSON.parse(ctx.keel(ctx.main, "workitem", "resume", "demo").out).interrupted;
+    assert.doesNotMatch(found.ticket, /job-42/);
+    assert.match(report(ctx, dir).text, /Start with: test reads-well/);
+    assert.doesNotMatch(ctx.keel(dir, "test", "reads-well").text, /job-42/);
+});
+
+test("a deployed test counts only for the commit that is delivered", t => {
+    const ctx = repo(t);
+    ctx.plan([slice("a", { noPush: false, verificationCmds: [], prove: [item({ deployed: true })] })]);
+    const { worktreePath: dir } = ctx.begin();
+    edit(dir, "a");
+    commit(ctx, dir);
+    ctx.keel(dir, "test", "reads-well");
+    const build = ctx.git(dir, "rev-parse", "HEAD");
+    ctx.git(dir, "commit", "-q", "--allow-empty", "-m", "Another commit");
+    assert.match(report(ctx, dir, { build }).text, /new commit/);
+    ctx.keel(dir, "test", "reads-well");
+    assert.ok(report(ctx, dir, { build: ctx.git(dir, "rev-parse", "HEAD") }).ok);
+    ctx.git(dir, "commit", "-q", "--allow-empty", "-m", "One more");
+    assert.match(ctx.done(dir).text, /tested build is not this commit/);
+});
+
+test("verify succeeds only for finished work that is all there, and keeps agent tests visible", t => {
+    const ctx = repo(t);
+    ctx.plan([slice("a", { verificationCmds: ["node --check check.mjs"] }), slice("b", { verificationCmds: [], prove: [item()] })]);
+    const early = ctx.keel(ctx.main, "verify", "demo");
+    assert.equal(early.ok, false);
+    assert.match(early.text, /not finished: a, b/);
+    const [a, b] = [ctx.begin("--slice", "a"), ctx.begin("--slice", "b")];
+    edit(a.worktreePath, "a");
+    commit(ctx, a.worktreePath);
+    assert.ok(ctx.done(a.worktreePath, "node", "--check", "check.mjs").ok);
+    edit(b.worktreePath, "b");
+    commit(ctx, b.worktreePath);
+    ctx.keel(b.worktreePath, "test", "reads-well");
+    assert.ok(report(ctx, b.worktreePath).ok);
+    assert.ok(ctx.done(b.worktreePath).ok);
+    const absent = ctx.keel(ctx.main, "verify", "demo");
+    assert.equal(absent.ok, false);
+    assert.match(absent.text, /does not contain: a, b/);
+    for (const work of [a, b]) ctx.git(ctx.main, "merge", "-q", "--no-edit", work.branch);
+    const checked = ctx.keel(ctx.main, "verify", "demo");
+    assert.ok(checked.ok, checked.text);
+    assert.match(checked.text, /not repeated on the combined work: b: reads-well/);
+    assert.deepEqual(audit(ctx).notRepeatedTogether, ["b: reads-well"]);
+    assert.ok(ctx.keel(ctx.main, "verify", "demo", "--review", "Read the combined text again").ok);
+    const result = audit(ctx);
+    assert.equal(result.notRepeatedTogether, undefined);
+    assert.equal(result.repeatedTogether, "Read the combined text again");
+});
+
+test("evidence that is only a link is labelled as not kept", t => {
+    const ctx = repo(t);
+    ctx.plan([slice("a", { verificationCmds: [], prove: [item()] })]);
+    const { worktreePath: dir } = ctx.begin();
+    edit(dir, "a");
+    ctx.keel(dir, "test", "reads-well");
+    assert.ok(report(ctx, dir, { evidence: "https://missing.invalid/nothing" }).ok);
+    assert.ok(ctx.done(dir).ok);
+    assert.equal(audit(ctx).agentTested[0].linkOnly, true);
+    assert.match(ctx.keel(ctx.main, "workitem", "audit", "demo", "--json", '{"format":"text"}').text, /only a link/);
+});
+
+test("package commands can name a package in a larger repository", () => {
+    for (const argv of [["npm", "--prefix", "pkg", "test"], ["pnpm", "--filter", "web", "test"], ["yarn", "workspace", "web", "test"]]) assertCheckOnly(argv);
+    for (const argv of [["npm", "--prefix", "test", "ci"], ["pnpm", "--filter", "test", "add", "x"], ["yarn", "workspace", "web", "add", "test"], ["npm", "exec", "test"]]) {
+        assert.throws(() => assertCheckOnly(argv), undefined, argv.join(" "));
+    }
 });

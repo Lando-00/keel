@@ -79,7 +79,10 @@ export function auditCompletion(snapshot) {
         workstream: ws?.slug, status, humanOnly: status === "needs_input",
         held, parked, evidenceGaps, nextActions, ...(selfReported.length ? { selfReported } : {}),
         ...(agentTested.length ? { agentTested } : {}), ...(weakChecks.length ? { weakChecks } : {}), ...(changedChecks.length ? { changedChecks } : {}),
-        ...(status === "complete" && observations.untestedTogether?.length ? { untestedTogether: observations.untestedTogether } : {}), ...(ws?.strategy?.relaxed?.length ? { relaxed: ws.strategy.relaxed } : {}),
+        ...(status === "complete" && observations.untestedTogether?.length ? { untestedTogether: observations.untestedTogether } : {}), 
+        ...(status === "complete" && !observations.untestedTogether?.length && ws.together?.agentTests?.length
+            ? ws.together.review ? { repeatedTogether: ws.together.review } : { notRepeatedTogether: ws.together.agentTests } : {}),
+        ...(ws?.strategy?.relaxed?.length ? { relaxed: ws.strategy.relaxed } : {}),
     });
     const gap = (sliceId, reason) => evidenceGaps.push({ sliceId, reason });
     function inconsistent(reason, sliceId = null) {
@@ -194,7 +197,8 @@ export function auditCompletion(snapshot) {
                 if (run?.edited?.length && run.weak !== false) changedChecks.push({ sliceId: id, check: showCommand(argv), files: run.edited });
             }
             for (const { id: test, what, by, last } of passedTests(slice, rec, source)) {
-                agentTested.push({ sliceId: id, test, what, by, ...(last.tester ? { tester: last.tester } : {}), actual: last.actual });
+                agentTested.push({ sliceId: id, test, what, by, ...(last.tester ? { tester: last.tester } : {}), actual: last.actual,
+                    ...(last.evidence?.every(item => item.url) ? { linkOnly: true } : {}) });
             }
         }
         else if (!explore && rec.state === "planned" && key === "ready") candidates.push(slice);

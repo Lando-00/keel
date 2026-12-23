@@ -7,10 +7,10 @@ import { auditCarve } from "./carve.mjs";
 import { changedObjects, fingerprintLocal, untestedInCommit } from "./evidence.mjs";
 import { localBase, outsideChanges } from "./local-delivery.mjs";
 import {
-    amendOwnership, buildHandoffPacket, claimSlice, computeWorkstreamFrontier, getWorkstream, locateWorker, recordCheckRun, recordTestResult, recordTestStart, recordTogether,
+    amendOwnership, buildHandoffPacket, claimSlice, computeWorkstreamFrontier, getWorkstream, locateWorker, recordCheckRun, recordTestResult, recordTestStart, recordTogether, missingFromCommit,
     recordWorkerEvidence, releaseSlice, resumeWorkstream, updateSliceStatus,
 } from "./store.mjs";
-import { checkReport, describeMissing, missingTests } from "./proof.mjs";
+import { checkReport, describeMissing, missingTests, stillOpen } from "./proof.mjs";
 import { keelCommand, renderTestBrief } from "./ticket.mjs";
 import { redact } from "./request.mjs";
 import { resolveRepoTopology, resolveSiblingWorktreePath } from "./topology.mjs";
@@ -185,6 +185,12 @@ async function readyToTest(cwd) {
     return { ...found, baseSha };
 }
 
+// The same words can name another program in another folder, so checks always run from one place.
+function requireTop(cwd, checkout) {
+    if (canonicalComparePath(cwd) === canonicalComparePath(checkout)) return;
+    throw new Error(`Checks run from the top of the checkout: ${checkout}. Run this there. To test one package, name it in the command, for example npm --prefix pkg test.`);
+}
+
 const TESTING_GUIDE = "docs/agents/testing.md";
 
 async function testTarget(cwd, testId) {
@@ -204,13 +210,13 @@ async function testTarget(cwd, testId) {
 /** Pins the current code and returns a brief that works for this agent or a fresh one. `run` saves a job to collect later. */
 export async function startTest({ cwd = process.cwd(), testId, run } = {}) {
     const { ws, slice, record, item, digest, manifest, headSha, checkout, storeDir, baseSha, target } = await testTarget(cwd, testId);
-    const open = record.testing?.[testId]?.digest === digest ? record.testing[testId] : null;
+    const open = stillOpen(record.testing?.[testId], item, { digest, headSha }) ? record.testing[testId] : null;
     if (run && !open) throw new Error(`Start with: test ${testId}. Then start the job and save it with --run.`);
     if (item.deployed && (headSha === baseSha || (await untestedInCommit({ cwd: checkout, slice, manifest })).length)) {
         throw new Error("Commit your changes first. A deployed build is matched to its commit.");
     }
     const saved = redact(run ?? open?.run ?? "") || undefined;
-    await recordTestStart({ ...target, testId, digest, headSha: open?.headSha ?? headSha, run: saved });
+    await recordTestStart({ ...target, testId, what: item.what, deployed: item.deployed, digest, headSha: open?.headSha ?? headSha, run: saved });
     if (run) return `Saved. After a restart, Keel shows this job so its result can be collected: ${saved}`;
     const evidenceDir = join(storeDir, "evidence", slice.sliceId);
     mkdirSync(evidenceDir, { recursive: true });
@@ -220,8 +226,8 @@ export async function startTest({ cwd = process.cwd(), testId, run } = {}) {
 
 /** Records what a test found. Only a pass with evidence, on unchanged code, counts. */
 export async function proveWork({ cwd = process.cwd(), testId, ...report } = {}) {
-    const { item, digest, record, target } = await testTarget(cwd, testId);
-    const { entry, files } = checkReport({ item, digest, report, cwd, started: record.testing?.[testId] });
+    const { item, digest, headSha, record, target } = await testTarget(cwd, testId);
+    const { entry, files } = checkReport({ item, digest, headSha, report, cwd, started: record.testing?.[testId] });
     await recordTestResult({ ...target, entry, files });
     return { ...entry, message: entry.result === "pass" ? `Recorded: ${testId} passed.`
         : `Recorded: ${testId} ${entry.result === "fail" ? "failed" : "is unclear"}. The ticket cannot finish until a new test of it passes.` };
@@ -238,6 +244,7 @@ async function editedSince({ named, ...source }) {
 export async function checkWork({ cwd = process.cwd(), argv, timeoutMs, echo } = {}) {
     if (!argv?.length) throw new Error("Pass the check after --, for example: check -- node --test");
     const { ws, slice, record, checkout, baseSha } = await readyToTest(cwd);
+    requireTop(cwd, checkout);
     const source = () => fingerprintLocal({ cwd: checkout, slice, baseSha });
     const times = manifest => JSON.stringify(manifest.map(({ path }) => lstatSync(join(checkout, path), { throwIfNoEntry: false })?.mtimeMs ?? null));
     const { digest: before, manifest: first } = await source();
@@ -290,7 +297,7 @@ export async function finishWork({ cwd = process.cwd(), summary, review, limits,
     const baseSha = await testedBase(found);
     const { digest } = await fingerprintLocal({ cwd: checkout, slice, baseSha });
     const waiting = missingChecks(slice, record.runs, digest);
-    const untested = missingTests(slice, record, digest, storeDir);
+    const untested = missingTests(slice, record, digest, { storeDir, headSha: await git(checkout, "rev-parse", "HEAD") });
     const run = record.runs?.findLast(item => item.exitCode === 0 && item.digest === digest);
     const test = record.tests?.findLast(item => item.result === "pass" && item.digest === digest);
     if (waiting.length || untested.length || !(run || (slice.prove?.length && test))) {
@@ -337,15 +344,22 @@ export async function finishWork({ cwd = process.cwd(), summary, review, limits,
 }
 
 /** Runs every ticket's checks on one checkout that holds all their work, and records that they pass together. */
-export async function verifyTogether({ cwd = process.cwd(), slug, timeoutMs, echo } = {}) {
+export async function verifyTogether({ cwd = process.cwd(), slug, review, timeoutMs, echo } = {}) {
     const ws = await getWorkstream({ cwd, slug });
     if (!ws?.strategy?.slices?.length) throw new Error("No planned tickets to verify.");
     const { currentCheckoutRoot: checkout } = await resolveRepoTopology(cwd);
+    requireTop(cwd, checkout);
+    const { slices } = ws.strategy;
+    const unfinished = slices.filter(slice => ws.sliceRecords[slice.sliceId]?.implementation !== "done").map(slice => slice.sliceId);
+    if (unfinished.length) return { passed: false, message: `These tickets are not finished: ${unfinished.join(", ")}. Finish them, combine the work, then run verify again.` };
     const state = async () => [await git(checkout, "rev-parse", "HEAD"), await git(checkout, "status", "--porcelain")];
     const [headSha, dirty] = await state();
     if (dirty) throw new Error(`Commit or set aside these changes first, so the result belongs to one commit:\n${dirty}`);
-    const checks = [...new Map(ws.strategy.slices.flatMap(plannedChecks).map(argv => [showCommand(argv), argv])).values()];
-    if (!checks.length) throw new Error("These tickets have no commands to run together. Have an agent test the combined result.");
+    const absent = await missingFromCommit({ cwd, ws, headSha });
+    if (absent.length) return { passed: false, message: `This commit does not contain: ${absent.join(", ")}. Commit and merge that work here, then run verify again.` };
+    const agentTests = slices.flatMap(slice => (slice.prove ?? []).map(item => `${slice.sliceId}: ${item.id}`));
+    const checks = [...new Map(slices.flatMap(plannedChecks).map(argv => [showCommand(argv), argv])).values()];
+    if (!checks.length && !review?.trim()) throw new Error('These tickets have no commands to run together. Test the combined result yourself, then run verify again with --review "<what you saw>".');
     const failed = [];
     for (const argv of checks) {
         const result = await runCheck(argv, { cwd: checkout, timeoutMs, echo });
@@ -354,8 +368,7 @@ export async function verifyTogether({ cwd = process.cwd(), slug, timeoutMs, ech
     if (failed.length) return { passed: false, message: `These fail on the combined work: ${failed.join("; ")}` };
     const [now, left] = await state();
     if (now !== headSha || left) return { passed: false, message: "The checkout changed while the checks ran. Clean it up and run verify again." };
-    await recordTogether({ cwd, slug: ws.slug, headSha });
-    const { untestedTogether } = await resumeWorkstream({ cwd, slug: ws.slug, action: "audit" });
-    return { passed: true, message: untestedTogether ? `All checks pass here, but this commit does not contain all of: ${untestedTogether.join(", ")}. Merge the missing work, then run verify again.`
-        : `All ${checks.length} checks pass together at ${headSha.slice(0, 7)}.` };
+    await recordTogether({ cwd, slug: ws.slug, headSha, agentTests, review: review?.trim() });
+    const passed = checks.length ? `All ${checks.length} checks pass together at ${headSha.slice(0, 7)}.` : `Recorded for ${headSha.slice(0, 7)}.`;
+    return { passed: true, message: agentTests.length && !review?.trim() ? `${passed}\nAgent tests were not repeated on the combined work: ${agentTests.join(", ")}. If other tickets could affect them, test again here and run verify with --review "<what you saw>".` : passed };
 }

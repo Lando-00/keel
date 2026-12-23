@@ -35,11 +35,12 @@ const kept = (storeDir, last) => [last.receipt, ...last.evidence].every(item => 
     try { return hash(readFileSync(join(storeDir, item.path))) === item.sha256; } catch { return false; }
 });
 
-/** Required tests with no passing result on this exact source. The newest result counts. Pass storeDir to check the evidence too. */
-export function missingTests(slice, record, digest, storeDir) {
+/** Required tests with no passing result on this exact source. The newest result counts. Pass storeDir to check the evidence too, and headSha to match deployed tests to a commit. */
+export function missingTests(slice, record, digest, { storeDir, headSha } = {}) {
     return (slice.prove ?? []).map(item => ({ ...item, last: newest(record, item, digest) }))
-        .map(item => ({ ...item, lost: Boolean(storeDir && item.last && !kept(storeDir, item.last)) }))
-        .filter(({ last, by, deployed, lost }) => lost || last?.result !== "pass" || (by === "independent" && last.by !== "independent") || (deployed && !last.deployed));
+        .map(item => ({ ...item, lost: Boolean(storeDir && item.last && !kept(storeDir, item.last)),
+            moved: Boolean(headSha && item.deployed && item.last?.deployed && item.last.headSha !== headSha) }))
+        .filter(({ last, by, deployed, lost, moved }) => lost || moved || last?.result !== "pass" || (by === "independent" && last.by !== "independent") || (deployed && !last.deployed));
 }
 
 export function passedTests(slice, record, digest) {
@@ -47,16 +48,23 @@ export function passedTests(slice, record, digest) {
     return (slice.prove ?? []).filter(item => !missing.has(item.id)).map(item => ({ ...item, last: newest(record, item, digest) }));
 }
 
-const why = ({ last, lost }) => lost ? "its evidence is missing or changed" : !last ? "not tested on the current files" : last.result === "fail" ? `failed: ${last.actual}`
+const why = ({ last, lost, moved }) => moved && last.result === "pass" ? "the tested build is not this commit" : lost ? "its evidence is missing or changed" : !last ? "not tested on the current files" : last.result === "fail" ? `failed: ${last.actual}`
     : last.result === "unclear" ? `could not tell: ${last.actual}` : "needs a different kind of test";
 
 export const describeMissing = item => `${item.id} (${item.what}): ${why(item)}`;
 
 /** Everything the plan still needs for this source. Agent tests stay required even when commands are only reported. */
-export function unproven({ storeDir, slice, record, digest, commands = true }) {
+export function unproven({ storeDir, slice, record, digest, headSha, commands = true }) {
     return [...(commands ? missingChecks(slice, record.runs, digest).map(showCommand) : []),
-        ...missingTests(slice, record, digest, storeDir).map(describeMissing)];
+        ...missingTests(slice, record, digest, { storeDir, headSha }).map(describeMissing)];
 }
+
+/** A started test still stands only for the same code and the same question. */
+export function stillOpen(started, item, { digest, headSha }) {
+    return Boolean(started && item) && started.digest === digest && started.what === item.what &&
+        Boolean(started.deployed) === Boolean(item.deployed) && (!item.deployed || started.headSha === headSha);
+}
+
 /** What a new plan no longer asks of a ticket that has already started. */
 export function relaxations(before, after) {
     if (!after) return { tests: ["the whole ticket"], commands: [] };
@@ -88,11 +96,12 @@ function readEvidence(value, cwd) {
 }
 
 /** Checks a report before it is stored. A pass needs more than a fail, because a fail costs nobody anything. */
-export function checkReport({ item, started, digest, report, cwd }) {
+export function checkReport({ item, started, digest, headSha, report, cwd }) {
     const { result, how, expected, actual, where, build, tester, evidence = [] } = report;
     if (!RESULTS.includes(result)) throw new Error("Add --result pass, fail or unclear. Use unclear when you could not tell.");
-    if (!started) throw new Error(`Start with: test ${item.id}. It pins the code you are about to test.`);
+    if (!started || started.what !== item.what || Boolean(started.deployed) !== Boolean(item.deployed)) throw new Error(`Start with: test ${item.id}. It pins the code you are about to test.`);
     if (started.digest !== digest) throw new Error(`The ticket's files changed after this test started, so the result describes older code. Run test ${item.id} and try again.`);
+    if (item.deployed && started.headSha !== headSha) throw new Error(`This ticket has a new commit since the test started. Deploy it, run test ${item.id} and test again.`);
     const needed = result === "pass" ? { how, expected, actual } : { how, actual };
     const missing = Object.entries(needed).filter(([, value]) => !text(value)).map(([key]) => `--${key}`);
     if (item.by === "independent" && !text(tester)) missing.push("--tester");

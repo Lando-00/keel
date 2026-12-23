@@ -26,9 +26,9 @@ import { computeFrontier, resolveSliceBase, validateSliceGraph } from "./frontie
 import { resolveRunPolicy } from "./run-policy.mjs";
 import { planResume, renderResume } from "./recovery-plan.mjs";
 import { auditCompletion } from "./completion.mjs";
-import { checkSource, editedInMerge, finishLocal, localBase, observeLocal, recordRetry } from "./local-delivery.mjs";
+import { checkSource, editedInMerge, finishLocal, localBase, missingFrom, observeLocal, recordRetry } from "./local-delivery.mjs";
 import { untestedInCommit, fingerprintLocal } from "./evidence.mjs";
-import { hashEvidence, normalizeTests, relaxations, unproven } from "./proof.mjs";
+import { hashEvidence, normalizeTests, relaxations, stillOpen, unproven } from "./proof.mjs";
 import { mergeRequest, redact } from "./request.mjs";
 import { renderTicket } from "./ticket.mjs";
 import { observeGit, reconcile } from "./reconcile.mjs";
@@ -1345,14 +1345,21 @@ export function recordCheckRun({ cwd = process.cwd(), run, log, ...target }) {
 }
 
 /** Notes the commit on which every ticket's checks passed together. */
-export function recordTogether({ cwd = process.cwd(), slug, headSha }) {
-    return mutateWorkstream({ cwd, slug, mutate(ws) { ws.together = { headSha, at: new Date().toISOString() }; } });
+export function recordTogether({ cwd = process.cwd(), slug, headSha, agentTests = [], review }) {
+    return mutateWorkstream({ cwd, slug, mutate(ws) {
+        ws.together = { headSha, at: new Date().toISOString(), agentTests, ...(review ? { review: redact(review) } : {}) };
+    } });
+}
+
+/** Finished tickets whose work is not in this commit. */
+export async function missingFromCommit({ cwd = process.cwd(), ws, headSha }) {
+    return missingFrom(ws, await observeLiveGit(cwd, ws), headSha);
 }
 
 /** Pins the code an agent is about to test, so a result cannot describe different code. */
-export function recordTestStart({ cwd = process.cwd(), testId, digest, headSha, run, ...target }) {
+export function recordTestStart({ cwd = process.cwd(), testId, what, deployed, digest, headSha, run, ...target }) {
     return recordResult({ cwd, ...target }, ({ next, now }) => {
-        next.testing = { ...next.testing, [testId]: { digest, headSha, at: now, ...(run ? { run } : {}) } };
+        next.testing = { ...next.testing, [testId]: { what, ...(deployed ? { deployed } : {}), digest, headSha, at: now, ...(run ? { run } : {}) } };
     });
 }
 
@@ -1822,7 +1829,7 @@ export async function updateSliceStatus({
                     throw new Error(`The commit does not contain the tested version of: ${missing.join(", ")}. Git may be ignoring these files. Commit them (git add -f if needed), then finish again.`);
                 }
                 sourceDigest = digest;
-                checksSource = checkSource(preWs.strategy, preSlice, preRec, digest, dir);
+                checksSource = checkSource(preWs.strategy, preSlice, preRec, digest, { storeDir: dir, headSha });
             }
         }
     }
@@ -2261,7 +2268,7 @@ function checkWake(ws, request) {
     }
 }
 
-/** Drops saved test jobs that were started for older code. */
+/** Drops saved test jobs that were started for older code or a different question. */
 async function withCurrentJobs(ws, sliceId) {
     const record = ws.sliceRecords[sliceId];
     if (!Object.values(record?.testing ?? {}).some(item => item.run)) return record;
@@ -2270,7 +2277,10 @@ async function withCurrentJobs(ws, sliceId) {
         const cwd = record.worktreePath;
         const baseSha = slice.noPush ? await localBase({ cwd, record, baseBranch: ws.baseBranch }) : record.baseSha ?? record.attempt.baseSha;
         const { digest } = await fingerprintLocal({ cwd, slice, baseSha });
-        return { ...record, testing: Object.fromEntries(Object.entries(record.testing).filter(([, item]) => item.digest === digest)) };
+        const head = await runCommand("git", ["--no-optional-locks", "rev-parse", "HEAD"], { cwd });
+        const asked = new Map((slice.prove ?? []).map(item => [item.id, item]));
+        const open = Object.entries(record.testing).filter(([id, started]) => stillOpen(started, asked.get(id), { digest, headSha: head.stdout.trim() }));
+        return { ...record, testing: Object.fromEntries(open) };
     } catch {
         return { ...record, testing: {} };
     }

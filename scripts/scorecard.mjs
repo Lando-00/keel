@@ -7,7 +7,6 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
 
 function lab(checkout) {
     const root = realpathSync.native(mkdtempSync(join(tmpdir(), "keel-score-")));
@@ -181,9 +180,6 @@ const traps = {
     },
 };
 
-const REQUESTS = ["Add a session list to the sidebar", "Add a dark theme", "Make search results sort by date", "Rename the export button to Save",
-    "Reduce the scroll speed on the dock", "Show time until full when hovering the battery"];
-
 function guideSize(checkout) {
     const folder = join(checkout, "skills", "keel");
     const files = [join(folder, "SKILL.md"), ...["execute-and-ship.md", "delivery.md", "recovery.md", "proof.md", "pr-strategies.md"].map(name => join(folder, "references", name))];
@@ -202,16 +198,13 @@ async function score(checkout) {
     }
     for (const [name, run] of Object.entries(traps)) {
         const ctx = lab(checkout);
-        try { report.traps[name] = run(ctx, steps) === "complete" ? "fooled" : "caught"; } finally { ctx.close(); }
+        try {
+            // Credit only an audit that names this ticket as unfinished, not one that fails for another reason.
+            const status = run(ctx, steps), found = ctx.keel(ctx.main, ["workitem", "audit", "job"]).json();
+            const named = [...found.evidenceGaps, ...found.held].some(item => item.sliceId === "a");
+            report.traps[name] = status === "complete" ? "fooled" : named ? "caught" : "unclear";
+        } finally { ctx.close(); }
     }
-    // Versions without an advisor suggest nothing.
-    const advisor = join(checkout, "extensions", "keel", "lib", "advisor.mjs");
-    const { adviseSkills } = existsSync(advisor) ? await import(pathToFileURL(advisor)) : { adviseSkills: () => ({ specPhase: [], ticketPhase: [] }) };
-    const suggested = REQUESTS.map(description => {
-        const plan = adviseSkills({ description, capabilities: { companionSkills: true, createSession: true } });
-        return plan.specPhase.length + plan.ticketPhase.length;
-    });
-    report.skillsPerRequest = suggested.reduce((a, b) => a + b, 0) / suggested.length;
     report.guideCharacters = guideSize(checkout);
     return report;
 }
@@ -229,7 +222,6 @@ function table(before, after) {
         const [a, b] = [before.traps[name], after.traps[name]];
         rows.push([`Trap: ${name}`, a, b, a === b ? "same" : b === "caught" ? "fixed" : "worse"]);
     }
-    rows.push(["Skills suggested when the request names no risk", before.skillsPerRequest.toFixed(1), after.skillsPerRequest.toFixed(1), change(before.skillsPerRequest, after.skillsPerRequest)]);
     rows.push(["All build and recovery guidance (characters)", before.guideCharacters, after.guideCharacters, change(before.guideCharacters, after.guideCharacters)]);
     return rows.map((row, i) => `| ${row.join(" | ")} |${i ? "" : "\n| --- | ---: | ---: | --- |"}`).join("\n");
 }

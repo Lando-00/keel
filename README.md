@@ -57,11 +57,11 @@ Keel has no built-in idea of how your project is tested. The agent learns that f
 
 `test <name>` pins the code and prints a brief that any agent can follow. `prove <name>` records the result and keeps a copy of the evidence. A long job can be saved with `test <name> --run <link>`, so a restart collects it instead of starting it again.
 
-Keel can check that evidence exists and matches the code. It cannot check that the agent judged it well, or that the tester really was a different agent.
+Keel keeps a copy of evidence files. It does not open links, and the audit marks results backed only by one. It can check that evidence was handed in for this exact code. It cannot check that the agent judged it well, or that the tester really was a different agent.
 
 If a new test also passes on the old code, Keel points that out. It never blocks, because a refactor should pass both.
 
-Tickets can pass alone and still break each other. The audit says when that has not been tested. `verify` runs every ticket's checks on the combined work.
+Tickets can pass alone and still break each other. The audit says when that has not been tested. `verify` runs every ticket's checks on the combined work, and refuses while any of it is unfinished or missing. It cannot repeat an agent's test, so the audit says when that was not redone.
 
 Some things Keel cannot catch: a check that passes only because of something on your machine that Git does not track, or someone who tampers with the machine or with Keel's saved records.
 

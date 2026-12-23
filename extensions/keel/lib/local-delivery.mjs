@@ -74,10 +74,10 @@ function sameCheckout(record, observation) {
 }
 
 /** Says how this exact source was proven: checks Keel saw, tests an agent ran with evidence, or only a report. */
-export function checkSource(strategy, slice, record, digest, storeDir) {
+export function checkSource(strategy, slice, record, digest, { storeDir, headSha } = {}) {
     const missing = missingChecks(slice, record.runs, digest);
     const seen = record.runs?.some(run => run.exitCode === 0 && run.digest === digest) === true;
-    const untested = missingTests(slice, record, digest, storeDir);
+    const untested = missingTests(slice, record, digest, { storeDir, headSha });
     const tested = Boolean(slice.prove?.length) && !untested.length;
     if (!missing.length && !untested.length && (seen || tested)) return seen ? "observed" : "agent";
     if (record.attempt?.preflight?.launchMode === "remote" || (strategy?.proof !== "observed" && !untested.length)) return "reported";
@@ -136,7 +136,7 @@ export async function finishLocal(slice, record, observation, request, { strateg
     const baseSha = await localBase({ cwd, record, baseBranch });
     const previous = record.localCompletion;
     const proof = await localEvidence({ cwd, storeDir, slice, baseSha, attemptId, proof: request, previous });
-    proof.checksSource = checkSource(strategy, slice, record, proof.digest, storeDir);
+    proof.checksSource = checkSource(strategy, slice, record, proof.digest, { storeDir, headSha: observation.headSha });
     // Repeating a finished report is harmless, even beside someone's unrelated edits.
     if (observation.dirty !== false && reusableEvidence(previous, proof)) return record;
     const outside = await outsideChanges(cwd, slice, baseSha);
@@ -236,22 +236,32 @@ async function observeCompletion({ ws, slice, record, observed, storeDir, repo, 
         ...(observed.dirty ? { unrelatedPaths: await outsideChanges(cwd, slice, done.baseSha) } : {}) };
 }
 
-/** Finished tickets that no check has covered together. Each can pass alone and still break the others. */
-async function untestedTogether(ws, observations) {
+/** Tickets that no other ticket builds on. Together they hold all the work. */
+function lastTickets(ws) {
     const slices = ws.strategy?.slices ?? [];
     const parents = new Set(slices.flatMap(slice => slice.dependsOn ?? []));
-    const ends = slices.filter(slice => !parents.has(slice.sliceId) && ws.sliceRecords[slice.sliceId]?.implementation === "done");
-    if (ends.length < 2) return [];
-    const tested = ws.together?.headSha;
-    const covered = tested ? await Promise.all(ends.map(async ({ sliceId }) => {
+    return slices.filter(slice => !parents.has(slice.sliceId));
+}
+
+/** Finished tickets whose work a commit does not contain. */
+export async function missingFrom(ws, observations, tested) {
+    const checked = await Promise.all(lastTickets(ws).map(async ({ sliceId }) => {
         const record = ws.sliceRecords[sliceId];
         const observed = observations.slices[sliceId] ?? {};
         const repo = record.attempt?.preflight?.repoRoot ?? observed.worktreePath;
-        if (observed.localLanded && tested === observations.baseSha) return true;
+        if (observed.localLanded && tested === observations.baseSha) return null;
         const sha = record.landedSha ?? record.localCompletion?.headSha ?? record.checks?.verifiedHeadSha ?? (observed.localReady ? observed.headSha : null);
-        return Boolean(repo) && await descends(repo, sha, tested);
-    })) : [];
-    return covered.length && covered.every(Boolean) ? [] : ends.map(slice => slice.sliceId);
+        return Boolean(repo) && await descends(repo, sha, tested) ? null : sliceId;
+    }));
+    return checked.filter(Boolean);
+}
+
+/** Finished tickets that no check has covered together. Each can pass alone and still break the others. */
+async function untestedTogether(ws, observations) {
+    const ends = lastTickets(ws).filter(slice => ws.sliceRecords[slice.sliceId]?.implementation === "done").map(slice => slice.sliceId);
+    if (ends.length < 2) return [];
+    const tested = ws.together?.headSha;
+    return tested && !(await missingFrom(ws, observations, tested)).length ? [] : ends;
 }
 
 export async function observeLocal(ws, observations, storeDir) {

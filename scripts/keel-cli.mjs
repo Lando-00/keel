@@ -16,7 +16,7 @@ const USAGE = `Keel commands
   prove <item> --result pass|fail|unclear --how <text> --actual <text> [--expected] [--evidence <file or link>]
   own <file>... --reason <text>                    Add files to the ticket in this checkout
   done --summary <text> --review <text> [-- <command>]   Finish the ticket in this checkout
-  verify [workstream]                              Run every ticket's checks on the combined work in this checkout
+  verify [workstream] [--review <text>]            Run every ticket's checks on the combined work in this checkout
   workitem <action> [workstream] [--json <object>]  Any other workstream action
   worktree | carve | doctor`;
 
@@ -68,7 +68,7 @@ async function main() {
         return describeCheck(check);
     }
     if (domain === "verify") {
-        const result = await verifyTogether({ cwd, slug: positionals[1], timeoutMs });
+        const result = await verifyTogether({ cwd, slug: positionals[1], review: values.review, timeoutMs });
         if (!result.passed) process.exitCode = 1;
         return result.message;
     }

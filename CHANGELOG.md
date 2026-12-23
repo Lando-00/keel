@@ -6,12 +6,13 @@
 
 - Keel runs each ticket's check itself and ties the result to the exact files. A worker can no longer finish by saying the tests passed. Set `proof: "reported"` to trust workers; the audit flags those tickets.
 - Workers finish with one command, `done -- <check>`. They need no attempt IDs, revisions, delivery keys or evidence files.
+- Checks run only from the top of the checkout, so the same words cannot start a different program in a subfolder.
 - `open` can start the first ticket in the same call.
 - Tickets can list folders and patterns such as `src/*` as their files.
 - `open` accepts tickets, so a plan takes one call. `begin` reserves a ticket, prepares its checkout and returns the instructions.
 - Finished work reopens if its check later fails, its plan changes, or untested commits are added. Run `done` again to finish it.
 - Work is refused when its commit lacks a file that was tested, such as one Git ignores, or when a merge leaves the finished version behind.
-- Tickets can pass alone and still break each other. The audit says when they were not tested together, and `verify` runs every check on the combined work.
+- Tickets can pass alone and still break each other. The audit says when they were not tested together, and `verify` runs every check on the combined work once all of it is there.
 - The audit shows when a ticket edited the script that checks it.
 - If files are written while a check runs, Keel asks for one more run.
 - Checks refuse common package installs and inline shell commands, because your command approval sees only the outer Keel command. A timeout stops everything the check started.
@@ -20,7 +21,8 @@
 
 - A ticket can ask an agent to test something, such as a deployed service or a screen, and hand in evidence. It can require a fresh agent or a deployed build of the exact commit.
 - "Could not tell" never passes. Editing the code or losing the evidence reopens the ticket, until its PR merges.
-- Long jobs survive a restart. Their link is saved and the result is collected later.
+- Long jobs survive a restart. Their link is saved and the result is collected later, unless the code or the question has changed.
+- The audit marks evidence that is only a link, because Keel does not open or keep it.
 - Keel points out a new test that also passes on the old code.
 - The audit lists agent-tested results, weak tests and any required proof that was dropped after work started.
 - Agents learn how each project is tested and choose the least that proves the change.

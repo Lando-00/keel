@@ -99,13 +99,21 @@ function runsScriptFile(args, positionalFile) {
     return false;
 }
 
+/** What a package manager is asked to do, past any options that pick a package first. */
+function managerVerb(argv) {
+    for (let i = 1; i < argv.length; i++) {
+        if (/^(--prefix|-C|--filter|-F|--workspace|-w|--cwd|--dir|workspace)$/.test(argv[i])) i++;
+        else if (!argv[i].startsWith("-")) return argv[i];
+    }
+}
+
 /** Host hooks see only the outer Keel command, so a check must not hide a common install or an inline shell. */
 export function assertCheckOnly(argv) {
     const base = value => String(value).split(/[\\/]/).at(-1).toLowerCase().replace(/\.(exe|cmd|bat|ps1|sh)$/, "");
     const name = base(argv[0]);
     if (MANAGERS.test(name)) {
         const lifecycle = argv.some(arg => /^(preinstall|install|postinstall|prepare)$/.test(arg));
-        if (/^(npm|pnpm|yarn|bun)$/.test(name) && SCRIPT_VERBS.has(argv[1]) && !lifecycle) return;
+        if (/^(npm|pnpm|yarn|bun)$/.test(name) && SCRIPT_VERBS.has(managerVerb(argv)) && !lifecycle) return;
         throw new Error(`A check cannot install or fetch packages ('${showCommand(argv)}'). Run that separately, then check the result.`);
     }
     if (name === "node" && argv.some(arg => /(^|[\\/])(npm|pnpm|yarn|npx|corepack)(-cli)?\.(c?js|mjs)$/i.test(arg))) {

@@ -17,7 +17,7 @@ Write `docs/agents/testing.md` only when you had to work something out that the 
 | Something the user wants someone else to check, or a step that cannot be undone | An independent test |
 | Only true once deployed | A deployed test. Quick commands still come first |
 
-Most tickets need only a command. A typo needs no deployment. If the project has no tests, write a small one, or run the thing and show what happened.
+Most tickets need only a command. Commands run from the top of the checkout, so name the package in the command when the repository has several, such as `npm --prefix web test`. A typo needs no deployment. If the project has no tests, write a small one, or run the thing and show what happened.
 
 The worker may write its own commands and scripts, start services, or send a subagent. It may not skip a required proof. When a test needs money, a shared environment or someone's account, ask the user first unless the project's guide allows it.
 
