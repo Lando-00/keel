@@ -2,7 +2,7 @@
 // Command line for workers, scripts and automated checks.
 
 import { parseArgs } from "node:util";
-import { checkWork, describeCheck, finishWork } from "../extensions/keel/lib/flow.mjs";
+import { checkWork, describeCheck, finishWork, ownFiles } from "../extensions/keel/lib/flow.mjs";
 import { loadedAdapter } from "../extensions/keel/lib/provenance.mjs";
 import {
     dispatchAdviseTool, dispatchCarveTool, dispatchWorkstreamTool, dispatchWorktreeTool,
@@ -12,6 +12,7 @@ const USAGE = `Keel commands
   begin [workstream] [--slice <ticket>] [--host]   Reserve the next ticket and prepare its checkout
   start <attempt> [--session <id>]                 Link the checkout you are in to a ticket
   check -- <command>                               Run a check here and record the result
+  own <file>... --reason <text>                    Add files to the ticket in this checkout
   done --summary <text> --review <text> [-- <command>]   Finish the ticket in this checkout
   workitem <action> [workstream] [--json <object>]  Any other workstream action
   worktree | carve | advise | doctor`;
@@ -22,7 +23,7 @@ const options = {
     base: { type: "string" }, spike: { type: "string" }, slice: { type: "string" }, mode: { type: "string" },
     "launch-mode": { type: "string" }, head: { type: "string" }, force: { type: "boolean", default: false },
     host: { type: "boolean", default: false }, attempt: { type: "string" }, revision: { type: "string" },
-    session: { type: "string" }, summary: { type: "string" }, review: { type: "string" }, limits: { type: "string" },
+    session: { type: "string" }, summary: { type: "string" }, review: { type: "string" }, limits: { type: "string" }, reason: { type: "string" },
     timeout: { type: "string" }, help: { type: "boolean", short: "h", default: false },
 };
 
@@ -60,6 +61,11 @@ async function main() {
         const check = await checkWork({ cwd, argv: command, timeoutMs });
         if (!check.passed) process.exitCode = 1;
         return describeCheck(check);
+    }
+    if (domain === "own") {
+        const files = [...positionals.slice(1), ...(command ?? [])];
+        await ownFiles({ cwd, files, reason: values.reason });
+        return `This ticket now also owns: ${files.join(", ")}`;
     }
     if (domain === "done") {
         const result = await finishWork({ cwd, summary: values.summary, review: values.review, limits: values.limits, argv: command, timeoutMs });

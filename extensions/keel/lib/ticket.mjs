@@ -47,7 +47,7 @@ function ticket({ ws, slice, record, carvePlan, carveInventory }) {
     const lines = [`# ${slice.title}`, "", `Goal: ${slice.summary || slice.title}`];
     if (slice.exitPredicate && !plannedChecks(slice).length) lines.push(`Done when: ${slice.exitPredicate}`);
     lines.push(fence.length
-        ? `You own: ${fence.join(", ")}. To change another file, call amend_ownership with the path and reason first.`
+        ? `You own: ${fence.join(", ")}. If you need another file, claim it first: ${keelCommand(`own <file> --reason "<why>"`)}`
         : "You own: nothing yet. Ask the coordinator for a file list before editing.");
     lines.push(slice.noPush ? "Local only: commit on this branch if useful. Never push or open a PR."
         : "Commit on this branch. Open a PR only if you were asked to. Never merge.");

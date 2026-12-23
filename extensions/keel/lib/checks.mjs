@@ -38,7 +38,9 @@ export function splitCommand(text) {
     return steps;
 }
 
-export const showCommand = argv => argv.map(arg => /^[^\s"']+$/.test(arg) ? arg : `"${arg}"`).join(" ");
+/** Shows a command so it can be pasted into PowerShell or a POSIX shell unchanged. */
+export const showCommand = argv => argv.map(arg => /^[\w+=:./\\-]+$/.test(arg) ? arg
+    : /[$`"]/.test(arg) && !arg.includes("'") ? `'${arg}'` : `"${arg}"`).join(" ");
 
 /** The commands a ticket must pass, one per entry. */
 export function plannedChecks(slice) {
@@ -53,11 +55,8 @@ export function isPlanned(slice, argv) {
 
 /** Planned checks with no passing run recorded against this exact source. */
 export function missingChecks(slice, runs = [], digest) {
-    // Only the newest run of a command counts. An earlier pass cannot hide a later failure.
-    const passed = argv => {
-        const run = runs.findLast(item => sameCommand(item.argv, argv));
-        return run?.exitCode === 0 && run.digest === digest;
-    };
+    // Only the newest run on these files counts. An earlier pass cannot hide a later failure.
+    const passed = argv => runs.findLast(item => sameCommand(item.argv, argv) && item.digest === digest)?.exitCode === 0;
     return plannedChecks(slice).filter(argv => !passed(argv));
 }
 
@@ -77,22 +76,51 @@ function findProgram(name, cwd) {
 const MANAGERS = /^(npm|pnpm|yarn|bun|npx|pnpx|bunx|corepack)$/;
 const SCRIPT_VERBS = new Set(["run", "run-script", "test", "t", "build", "lint", "typecheck", "check"]);
 
-/** Host hooks see only the outer Keel command, so a check must not hide an install or a shell. */
+const INSTALLERS = /^(pip[\d.]*|pipx|uv|poetry|conda|mamba|cargo|go|gem|bundle|composer|dotnet|choco|winget|scoop|brew|apt|apt-get|dnf|apk)$/;
+const FETCH_VERBS = new Set(["install", "add", "get", "download", "sync", "update", "upgrade", "restore", "i"]);
+
+// PowerShell treats anything after -File as script arguments, and everything else as code.
+function runsScriptFile(args, positionalFile) {
+    for (let i = 0; i < args.length; i++) {
+        const flag = args[i].toLowerCase().replace(/^(--|\/)/, "-");
+        if (/^-f(i(l(e)?)?)?$/.test(flag)) return i + 1 < args.length;
+        if (/^-(nop|noprofile|nol|nologo|noni|noninteractive|sta|mta)$/.test(flag)) continue;
+        if (/^-(ex|ep|exec|executionpolicy)$/.test(flag)) i++;
+        else return positionalFile && /\.ps1$/i.test(flag);
+    }
+    return false;
+}
+
+/** Host hooks see only the outer Keel command, so a check must not hide a common install or an inline shell. */
 export function assertCheckOnly(argv) {
     const base = value => String(value).split(/[\\/]/).at(-1).toLowerCase().replace(/\.(exe|cmd|bat|ps1|sh)$/, "");
     const name = base(argv[0]);
-    const rest = argv.slice(1).join(" ");
     if (MANAGERS.test(name)) {
         const lifecycle = argv.some(arg => /^(preinstall|install|postinstall|prepare)$/.test(arg));
         if (/^(npm|pnpm|yarn|bun)$/.test(name) && SCRIPT_VERBS.has(argv[1]) && !lifecycle) return;
         throw new Error(`A check cannot install or fetch packages ('${showCommand(argv)}'). Run that separately, then check the result.`);
     }
-    if (name === "node" && /(^|[\\/])(npm|pnpm|yarn|npx)(-cli)?\.(c?js|mjs)$/.test(argv[1] ?? "")) {
+    if (name === "node" && argv.some(arg => /(^|[\\/])(npm|pnpm|yarn|npx|corepack)(-cli)?\.(c?js|mjs)$/i.test(arg))) {
         throw new Error("Call the package manager directly so the check is readable.");
     }
-    if (/^(cmd|bash|sh|zsh|sudo|start-process)$/.test(name) || (/^(pwsh|powershell)$/.test(name) &&
-        !/(^|\s)-f(ile)?\s/i.test(` ${rest}`))) {
+    const words = argv.slice(1).filter(arg => !arg.startsWith("-"));
+    const nested = ["tool", "pip", "workload", "self"].includes(words[0]) ? words[1] : words[0];
+    const pythonModule = /^(python[\d.]*|py)$/.test(name) && argv[argv.indexOf("-m") + 1];
+    if ((INSTALLERS.test(name) && FETCH_VERBS.has(nested)) || /^(pip|ensurepip)$/.test(pythonModule || "")) {
+        throw new Error(`A check cannot install or fetch packages ('${showCommand(argv)}'). Run that separately, then check the result.`);
+    }
+    if (/^(cmd|bash|sh|zsh|dash|fish|wsl|sudo|env|start-process)$/.test(name) ||
+        (/^(pwsh|powershell)$/.test(name) && !runsScriptFile(argv.slice(1), name === "pwsh"))) {
         throw new Error("A check must be a program or a script file, not an inline shell command.");
+    }
+}
+
+function killTree(child) {
+    if (process.platform === "win32") {
+        const taskkill = join(process.env.SystemRoot || "C:\\Windows", "System32", "taskkill.exe");
+        spawn(taskkill, ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true }).on("error", () => child.kill());
+    } else {
+        try { process.kill(-child.pid, "SIGKILL"); } catch { child.kill("SIGKILL"); }
     }
 }
 
@@ -110,25 +138,39 @@ export function runCheck(argv, { cwd, timeoutMs = 30 * 60_000, keepBytes = 64 * 
         program = process.env.ComSpec || "cmd.exe";
         options.windowsVerbatimArguments = true;
     }
+    // Its own process group lets a timeout stop everything the check started.
+    options.detached = process.platform !== "win32";
     return new Promise((done, fail) => {
         const started = Date.now();
         let kept = Buffer.alloc(0);
         let timedOut = false;
+        let grace;
         const child = spawn(program, args, options);
-        const timer = setTimeout(() => { timedOut = true; child.kill("SIGKILL"); }, timeoutMs);
+        const interrupted = signal => { killTree(child); process.exit(signal === "SIGINT" ? 130 : 143); };
+        const settle = (finish, value) => {
+            clearTimeout(timer);
+            clearTimeout(grace);
+            process.off("SIGINT", interrupted).off("SIGTERM", interrupted);
+            for (const stream of [child.stdout, child.stderr]) stream?.destroy();
+            child.unref();
+            finish(value);
+        };
+        const report = code => settle(done, { exitCode: timedOut ? null : code, timedOut, durationMs: Date.now() - started, output: kept.toString("utf8") });
+        const timer = setTimeout(() => {
+            timedOut = true;
+            if (child.pid) killTree(child);
+            grace = setTimeout(report, 3000, null);
+        }, timeoutMs);
+        if (options.detached) process.on("SIGINT", interrupted).on("SIGTERM", interrupted);
         for (const stream of [child.stdout, child.stderr]) {
             stream.on("data", chunk => {
                 if (echo) process.stderr.write(chunk);
                 kept = Buffer.concat([kept, chunk]).subarray(-keepBytes);
             });
         }
-        child.on("error", error => {
-            clearTimeout(timer);
-            fail(new Error(error.code === "ENOENT" ? `Cannot find '${argv[0]}'.` : error.message));
-        });
-        child.on("close", code => {
-            clearTimeout(timer);
-            done({ exitCode: timedOut ? null : code, timedOut, durationMs: Date.now() - started, output: kept.toString("utf8") });
-        });
+        child.on("error", error => settle(fail, new Error(error.code === "ENOENT" ? `Cannot find '${argv[0]}'.` : error.message)));
+        // A background process can hold the output open after the check itself has exited.
+        child.on("exit", code => { if (!timedOut) grace = setTimeout(report, 2000, code); });
+        child.on("close", report);
     });
 }

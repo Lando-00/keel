@@ -44,7 +44,7 @@ function proven(slice, rec, { key, digest }) {
         return key === "localCompleted" && proof?.noPush === true && text(digest) && proof.digest === digest &&
             text(proof.evidenceDigest) && text(proof.evidencePath) && proof.checks?.testsPassed === true &&
             proof.checks.codeReviewClean === true && !proof.checks.staleAfterRebase &&
-            rec.attempt && proof.attemptId === rec.attempt.id && proof.baseSha === rec.attempt.baseSha &&
+            rec.attempt && proof.attemptId === rec.attempt.id && isValidGitOid(proof.baseSha) &&
             (!slice.carveRequired || proof.checks.carveAuditClean === true);
     }
     return key === "completed" && rec.verification === "passed" && ["merged", "open"].includes(rec.pr);
@@ -154,7 +154,9 @@ export function auditCompletion(snapshot) {
         if (!text(finding?.code) || (finding.sliceId != null && !ids.has(finding.sliceId))) {
             return inconsistent("invalid_finding");
         }
-        if (finding.code === "unrelated_changes") continue;
+        // An upgrade or a new worker limit cannot change what Keel already saw pass.
+        if (["unrelated_changes", "version_mismatch"].includes(finding.code)) continue;
+        if (finding.code === "orphan_worktree" && finding.observed?.empty) continue;
         if (finding.code === "dirty_worktree" && editing(records.get(finding.sliceId))) continue;
         gap(finding.sliceId ?? null, finding.code);
         if (finding.code !== "orphan_worktree") blocked.add(finding.sliceId ?? null);

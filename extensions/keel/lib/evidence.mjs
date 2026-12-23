@@ -42,12 +42,13 @@ async function snapshot(cwd, path) {
     return { path, mode: stat.mode & 0o777, hash: content.digest("hex"), size: stat.size };
 }
 
-async function collectFiles(cwd, globs, paths, prefix = "") {
+async function collectFiles(cwd, globs, paths, ignored, prefix = "") {
     if (!globs.length) return;
     const entries = await readdir(join(cwd, prefix), { withFileTypes: true });
     for (const entry of entries) {
         if (entry.name.toLowerCase() === ".git") continue;
         const path = prefix + entry.name;
+        if (ignored.has(path) || ignored.has(`${path}/`)) continue;
         if (!entry.isDirectory() || entry.isSymbolicLink()) {
             paths.add(path);
             continue;
@@ -58,7 +59,7 @@ async function collectFiles(cwd, globs, paths, prefix = "") {
             if (segment === "**") nested.push(glob);
             else if (rest.length && !pathsOutsideFence({ ownedGlobs: [segment] }, [entry.name]).length) nested.push(rest);
         }
-        await collectFiles(cwd, nested, paths, `${path}/`);
+        await collectFiles(cwd, nested, paths, ignored, `${path}/`);
     }
 }
 
@@ -112,7 +113,11 @@ export async function fingerprintLocal({ cwd, slice, baseSha }) {
     }
     // Git for Windows can enumerate untracked files through junctions. Walk glob roots without following links.
     const candidates = new Set([...base.keys(), ...index.keys(), ...scope.files, ...scope.requiredInputs]);
-    await collectFiles(cwd, scope.ownedGlobs.map(glob => glob.split("/")), candidates);
+    if (scope.ownedGlobs.length) {
+        // Build output that Git ignores is not part of the work unless the ticket names it.
+        const ignored = await gitPaths(cwd, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory");
+        await collectFiles(cwd, scope.ownedGlobs.map(glob => glob.split("/")), candidates, new Set(ignored));
+    }
     const paths = [...candidates].sort();
     const outside = new Set(pathsOutsideFence({ files: [...scope.files, ...scope.requiredInputs], ownedGlobs }, paths));
     const manifest = [];
@@ -123,6 +128,23 @@ export async function fingerprintLocal({ cwd, slice, baseSha }) {
     }
     await addStagedDrift(cwd, manifest, base, index);
     return { digest: hash(JSON.stringify({ baseSha, scope, manifest })), manifest };
+}
+
+/** Lists tested files whose committed version is missing or different. Git status hides ignored and flagged files. */
+export async function untestedInCommit({ cwd, slice, manifest, sha = "HEAD" }) {
+    const committed = new Map((await gitPaths(cwd, "ls-tree", "-r", "-z", sha)).map(line => {
+        const tab = line.indexOf("\t");
+        return [line.slice(tab + 1), line.slice(0, tab).split(" ")[2]];
+    }));
+    const others = new Set(pathsOutsideFence(slice, manifest.map(entry => entry.path)));
+    const owned = manifest.filter(entry => !others.has(entry.path));
+    const differs = owned.filter(entry => Boolean(entry.missing) === committed.has(entry.path)).map(entry => entry.path);
+    const files = owned.filter(entry => entry.hash && committed.has(entry.path) && !entry.path.includes("\n"));
+    if (!files.length) return differs;
+    const result = await runCommand("git", ["hash-object", "--stdin-paths"], { cwd, input: files.map(entry => `${entry.path}\n`).join("") });
+    const oids = result.stdout.trim().split(/\r?\n/);
+    if (!result.ok || oids.length !== files.length) throw new Error("Cannot compare the commit with the tested files.");
+    return [...differs, ...files.filter((entry, i) => committed.get(entry.path) !== oids[i]).map(entry => entry.path)];
 }
 
 const receiptRoot = (cwd, storeDir, evidenceRoot) => evidenceRoot === "keel" ? storeDir : cwd;

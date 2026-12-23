@@ -4,7 +4,7 @@
 
 `done` verifies the committed work and names the branch and target. Open the PR with the App, `gh`, or `az repos pr create --source-branch <branch> --target-branch <target> --work-items <id>`. Record it with `update_slice`.
 
-If the target moved, `done` says so. Rebase, then run it again. Changing the target, base or head always needs fresh checks.
+If the target moved, `done` says so. Rebase, then run it again. Local tickets can finish without rebasing unless the ticket they build on changed. Changing the target, base or head always needs fresh checks.
 
 Stack a child on its verified parent branch. After the parent lands, retarget the child to the workstream's base branch. After a squash merge, restack only the child's own changes. Record a merge with the commit that actually landed. Never merge automatically.
 
@@ -14,7 +14,7 @@ Workers may commit on their own branch. Nothing is pushed. A ticket can build on
 
 ## Changing scope
 
-Use `amend_ownership` with the path and a reason before editing another file. Only the coordinator may widen scope, and only within the agreed goal. Ask the user before changing the goal.
+Before editing another file, a worker claims it with the `own` command in its ticket. Only the coordinator may widen scope, and only within the agreed goal. Ask the user before changing the goal.
 
 ## Stopped or stuck workers
 

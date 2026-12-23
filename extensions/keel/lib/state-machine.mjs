@@ -55,6 +55,9 @@ export function normalizeRecord(record) {
         result.verification = passing(checks, record.carveRequired) && matches(tested, result)
             ? "passed" : "pending";
     }
+    // Older versions left a stopped worker's ticket blocked for good. It can be tried again.
+    if (implementation === "blocked" && !record.parked && pr === "none" && attempt?.releasedAt &&
+        attempt.workerStopped === true && !attempt.left) retireAttempt(result);
     result.state = deriveLegacyState(result);
     return result;
 }
@@ -173,7 +176,9 @@ function unpark(record, active, evidence) {
 // The stopped worker's branch and checkout stay on disk. The next attempt gets its own.
 function retireAttempt(next) {
     const { branch, worktreePath, childSessionId, headSha } = next;
-    next.attempt = { ...next.attempt, left: { branch, worktreePath, childSessionId, headSha } };
+    next.attempt = { ...next.attempt, left: {
+        branch, worktreePath: worktreePath ?? next.attempt.preflight?.worktreePath ?? null, childSessionId, headSha,
+    } };
     Object.assign(next, { implementation: "planned", branch: null, worktreePath: null, childSessionId: null,
         headSha: null, baseSha: null, targetBranch: null, verification: "pending",
         checks: { verifiedTargetBranch: null, fenceClean: null } });
@@ -306,7 +311,7 @@ export function transition(record, event, evidence = {}) {
             }
             next.implementation = !next.parked && evidence.spawnFailed && !next.childSessionId && !next.branch &&
                 !next.worktreePath && !next.headSha && next.pr === "none" ? "planned" : "blocked";
-            if (evidence.workerStopped === true && !next.parked && next.pr === "none") retireAttempt(next);
+            if (!next.parked && next.pr === "none" && (evidence.workerStopped === true || next.implementation === "blocked")) retireAttempt(next);
             break;
         case "update":
             if (event.checks) verify(next, event, evidence, drift);

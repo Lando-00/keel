@@ -748,7 +748,7 @@ test("setPrStrategy preserves partial policy selections and unknowns, normalizes
     );
 
     const packet = await buildHandoffPacket({ cwd: repoDir, slug: "policy-ws", target: "slice", sliceId: "01-api" });
-    assert.match(packet, /You own: .*To change another file, call amend_ownership/);
+    assert.match(packet, /You own: .*If you need another file, claim it first/);
     assert.match(packet, /You alone may use: db, migrations/);
 });
 

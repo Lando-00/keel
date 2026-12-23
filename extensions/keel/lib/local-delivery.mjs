@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { canonicalComparePath, runCommand } from "./command.mjs";
 import { pathsOutsideFence } from "./fencing.mjs";
 import { missingChecks, showCommand } from "./checks.mjs";
-import { formatHandoff, localEvidence, localEvidenceStatus, reusableEvidence, retryDecision } from "./evidence.mjs";
+import { fingerprintLocal, formatHandoff, localEvidence, localEvidenceStatus, reusableEvidence, retryDecision, untestedInCommit } from "./evidence.mjs";
 import { normalizeRecord, transition } from "./state-machine.mjs";
 
 export function recordRetry(slice, record, request) {
@@ -24,12 +24,51 @@ async function descends(cwd, ancestor, sha) {
     return (await runCommand("git", ["--no-optional-locks", "merge-base", "--is-ancestor", ancestor, sha], { cwd })).ok;
 }
 
+async function rev(cwd, name) {
+    const result = await runCommand("git", ["--no-optional-locks", "rev-parse", "--verify", "--quiet", name], { cwd });
+    return result.ok ? result.stdout.trim() : null;
+}
+
+async function mergeBase(cwd, a, b) {
+    const result = await runCommand("git", ["--no-optional-locks", "merge-base", a, b], { cwd });
+    return result.ok ? result.stdout.trim() : null;
+}
+
+async function sameTree(cwd, a, b) {
+    const tree = a && b && await rev(cwd, `${a}^{tree}`);
+    return Boolean(tree) && tree === await rev(cwd, `${b}^{tree}`);
+}
+
+/** The commit a local ticket's changes are measured from. It follows a rebase or merge onto newer work. */
+export async function localBase({ cwd, record, baseBranch }) {
+    const pinned = record.attempt.baseSha;
+    const parent = record.attempt.baseBranch;
+    const stacked = parent !== baseBranch;
+    const [head, tip, target] = await Promise.all([rev(cwd, "HEAD^{commit}"),
+        rev(cwd, `refs/heads/${parent}^{commit}`), rev(cwd, `refs/heads/${baseBranch}^{commit}`)]);
+    const moved = () => new Error(`${parent} changed after this ticket started from it. Rebase onto ${parent} (git rebase --onto ${parent} ${pinned.slice(0, 7)}), then run done again.`);
+    let base = await descends(cwd, pinned, head) ? pinned : null;
+    if (tip && tip !== pinned) {
+        const shared = await mergeBase(cwd, tip, head);
+        if (shared === tip && tip !== head) base = tip;
+        // A reworded parent commit has the same files, so the work is still built on what was finished.
+        else if (stacked && shared !== tip && !await sameTree(cwd, tip, base)) throw moved();
+        else if (!stacked && shared !== head && await descends(cwd, base ?? shared, shared)) base = shared;
+    }
+    if (stacked && target) {
+        const shared = await mergeBase(cwd, target, head);
+        if (shared !== head && await descends(cwd, base ?? shared, shared)) base = shared;
+    }
+    if (!base) throw new Error(`This branch is no longer built on ${parent} at ${pinned.slice(0, 7)}. Rebase it onto ${parent}, then run done again.`);
+    // Once the branch itself is merged, keep measuring from where the finished work began.
+    return record.localCompletion && tip && await descends(cwd, head, tip) ? record.localCompletion.baseSha : base;
+}
+
 // Local work may be committed on its own branch. It is never pushed.
-async function sameCheckout(record, observation) {
+function sameCheckout(record, observation) {
     return Boolean(observation?.worktreePath && record.worktreePath && record.branch &&
         canonicalComparePath(observation.worktreePath) === canonicalComparePath(record.worktreePath) &&
-        observation.branch === record.branch && !observation.problems?.length &&
-        await descends(observation.worktreePath, record.attempt?.baseSha, observation.headSha));
+        observation.branch === record.branch && !observation.problems?.length);
 }
 
 /** Says whether each planned check was seen passing on this exact source, or only reported. */
@@ -79,26 +118,34 @@ export async function outsideChanges(cwd, slice, baseSha) {
     return pathsOutsideFence(slice, [...new Set([...paths, ...await hiddenEdits(cwd)])]);
 }
 
-export async function finishLocal(slice, record, observation, request, { strategy, storeDir, needsCommit = [] } = {}) {
+export async function finishLocal(slice, record, observation, request, { strategy, storeDir, baseBranch, needsCommit = [] } = {}) {
     const { attemptId, expectedRevision } = request;
-    if (!attemptId || record.attempt?.id !== attemptId || record.revision !== expectedRevision ||
-        record.pr !== "none" || record.verification === "passed" ||
-        observation?.baseSha !== record.attempt?.baseSha || !await sameCheckout(record, observation)) {
-        throw new Error("Local completion requires the current attempt, revision and pinned checkout without a PR.");
+    if (!attemptId || record.attempt?.id !== attemptId || record.revision !== expectedRevision) {
+        throw new Error("Another update changed this ticket. Read its current attempt and revision, then finish again.");
+    }
+    if (record.pr !== "none" || record.verification === "passed") throw new Error("This ticket already has a PR result, so it cannot finish as local work.");
+    if (!sameCheckout(record, observation)) {
+        const problem = observation?.problems?.length ? ` (${observation.problems.join(", ")})` : "";
+        throw new Error(`The ticket's checkout is not on its branch${problem}. Expected ${record.branch ?? "a branch"} in ${record.worktreePath ?? "a linked checkout"}.`);
     }
     const cwd = observation.worktreePath;
-    const baseSha = record.attempt.baseSha;
+    const baseSha = await localBase({ cwd, record, baseBranch });
     const previous = record.localCompletion;
     const proof = await localEvidence({ cwd, storeDir, slice, baseSha, attemptId, proof: request, previous });
     proof.checksSource = checkSource(strategy, slice, record, proof.digest);
-    proof.headSha = observation.dirty === false && observation.headSha !== baseSha ? observation.headSha : null;
-    if (reusableEvidence(previous, proof)) return record;
+    // Repeating a finished report is harmless, even beside someone's unrelated edits.
+    if (observation.dirty !== false && reusableEvidence(previous, proof)) return record;
     const outside = await outsideChanges(cwd, slice, baseSha);
     if (outside.length) throw new Error(`Local changes outside the file fence: ${outside.join(", ")}`);
+    const committed = observation.dirty === false && observation.headSha !== baseSha;
+    const uncommitted = committed ? await untestedInCommit({ cwd, slice, manifest: (await fingerprintLocal({ cwd, slice, baseSha })).manifest }) : [];
+    proof.headSha = committed && !uncommitted.length ? observation.headSha : null;
+    if (reusableEvidence(previous, proof) && (previous.headSha ?? null) === proof.headSha) return record;
     if (needsCommit.length && !proof.headSha) {
-        throw new Error(`${needsCommit.join(", ")} builds on this ticket. Commit the finished files on this branch, then finish again. Do not push.`);
+        const files = uncommitted.length ? ` Git is not tracking the finished version of: ${uncommitted.join(", ")}.` : "";
+        throw new Error(`${needsCommit.join(", ")} builds on this ticket. Commit the finished files on this branch, then finish again. Do not push.${files}`);
     }
-    const next = previous?.status === "stale" && record.implementation === "done" && record.attempt.releasedAt
+    const next = previous && record.implementation === "done" && record.attempt.releasedAt
         ? { ...record, revision: record.revision + 1 }
         : transition(record, { type: "finish", attemptId, expectedRevision }, { now: new Date().toISOString() });
     const handoff = formatHandoff({
@@ -107,31 +154,50 @@ export async function finishLocal(slice, record, observation, request, { strateg
     return normalizeRecord({ ...next, localCompletion: proof, handoff });
 }
 
+async function observeCompletion({ ws, slice, record, observed, storeDir, repo, target }) {
+    const done = record.localCompletion;
+    const stale = { localStatus: "stale" };
+    const landed = { localStatus: "current", localLanded: true, localReady: true };
+    if (done.status !== "current") return stale;
+    if (done.checksSource === "observed" && missingChecks(slice, record.runs, done.digest).length) return stale;
+    const head = observed.headSha;
+    // The merged branch must hold exactly what was tested. Later commits on it were not.
+    if (done.headSha && repo) {
+        const merged = await descends(repo, done.headSha, target);
+        if (!head) return merged ? landed : stale;
+        if (await sameTree(repo, done.headSha, head) && (merged || await descends(repo, head, target))) return landed;
+    }
+    if (!sameCheckout(record, observed)) return stale;
+    const cwd = observed.worktreePath;
+    const status = await localEvidenceStatus({ cwd, storeDir, slice, baseSha: done.baseSha, attemptId: record.attempt.id, localCompletion: done });
+    if (status !== "current") return { localStatus: status };
+    const changes = await runCommand("git", ["--no-optional-locks", "diff", "--no-renames", "--name-only", "-z", done.baseSha, "HEAD", "--"], { cwd });
+    if (!changes.ok || changes.stdoutTruncated) throw new Error("Cannot read the ticket's commits.");
+    const unowned = pathsOutsideFence(slice, changes.stdout.split("\0").filter(Boolean));
+    const clean = observed.dirty === false && head !== done.baseSha && !unowned.length &&
+        !(await untestedInCommit({ cwd, slice, manifest: (await fingerprintLocal({ cwd, slice, baseSha: done.baseSha })).manifest })).length;
+    if (clean && await descends(cwd, head, target)) return landed;
+    if (unowned.length || await localBase({ cwd, record, baseBranch: ws.baseBranch }) !== done.baseSha) return stale;
+    return { localStatus: "current", localReady: clean,
+        ...(observed.dirty ? { unrelatedPaths: await outsideChanges(cwd, slice, done.baseSha) } : {}) };
+}
+
 export async function observeLocal(ws, observations, storeDir) {
     for (const slice of ws.strategy?.slices ?? []) {
         const record = ws.sliceRecords[slice.sliceId];
         const observed = observations.slices[slice.sliceId];
-        if (!record?.localCompletion || !observed) continue;
-        observed.localStatus = "stale";
-        const baseSha = record.attempt?.baseSha;
-        const repo = record.attempt?.preflight?.repoRoot ?? observed.worktreePath;
-        const provenHead = record.localCompletion.status === "current" ? record.localCompletion.headSha : null;
-        if (provenHead && repo && await descends(repo, provenHead, observations.baseSha)) {
-            // The tested commit is already in the base branch, so the checkout may be gone.
-            Object.assign(observed, { localStatus: "current", localLanded: true, localReady: true });
-            continue;
+        if (!observed) continue;
+        const { source, sourceDigest } = record?.checks ?? {};
+        if (record?.verification === "passed" && record.pr !== "merged" && source === "observed" && sourceDigest) {
+            const missing = missingChecks(slice, record.runs, sourceDigest);
+            if (missing.length) observed.checksOutdated = missing.map(showCommand);
         }
-        if (observed.baseSha !== baseSha || !await sameCheckout(record, observed)) continue;
-        const cwd = observed.worktreePath;
+        if (!record?.localCompletion) continue;
         try {
-            const status = await localEvidenceStatus({
-                cwd, storeDir, slice, baseSha, attemptId: record.attempt.id, localCompletion: record.localCompletion,
-            });
-            if (observed.dirty) observed.unrelatedPaths = await outsideChanges(cwd, slice, baseSha);
-            observed.localStatus = status;
-            observed.localReady = status === "current" && observed.dirty === false && observed.headSha !== baseSha;
+            Object.assign(observed, await observeCompletion({ ws, slice, record, observed, storeDir,
+                repo: record.attempt?.preflight?.repoRoot ?? observed.worktreePath, target: observations.baseSha }));
         } catch (error) {
-            observed.evidenceProblem = error.message;
+            Object.assign(observed, { localStatus: "stale", evidenceProblem: error.message });
         }
     }
     return observations;

@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { adviseSkills } from "../extensions/keel/lib/advisor.mjs";
-import { assertCheckOnly, splitCommand } from "../extensions/keel/lib/checks.mjs";
+import { assertCheckOnly, runCheck, showCommand, splitCommand } from "../extensions/keel/lib/checks.mjs";
 import { humanMessages, mergeRequest } from "../extensions/keel/lib/request.mjs";
 import { resolveGoal } from "../extensions/keel/lib/store.mjs";
 import { dispatchWorkstreamTool } from "../extensions/keel/lib/tools.mjs";
@@ -196,10 +196,11 @@ test("work outside the ticket is refused before the check runs", t => {
 
 test("checks cannot hide installs or shells from the host's command approval", () => {
     for (const text of ["npm ci", "npx cowsay", "npm run postinstall", "pnpm add x", "corepack pnpm i", "cmd /c npm ci", "pwsh -Command npm ci",
-        "bash -c ls", "node C:\\n\\npm-cli.js ci", "C:\\tools\\npm.cmd install"]) {
+        "bash -c ls", "node C:\\n\\npm-cli.js ci", "C:\\tools\\npm.cmd install", "node --no-warnings npm-cli.js install", "pip install x", "python -m pip install x", "dotnet tool install x",
+        "powershell -NoProfile -Command Set-Content -f 1"]) {
         assert.throws(() => assertCheckOnly(splitCommand(text)[0]), undefined, text);
     }
-    for (const text of ["npm test", "npm run lint", "pnpm test", "node --test", "pwsh -NoProfile -File .\\tools\\Check.ps1", "python -m pytest"]) {
+    for (const text of ["npm test", "npm run lint", "pnpm test", "node --test", "pwsh -NoProfile -File .\\tools\\Check.ps1", "python -m pytest", "pip check", "cargo test add", "dotnet test"]) {
         assertCheckOnly(splitCommand(text)[0]);
     }
     assert.deepEqual(splitCommand('node --test "a b.mjs" && npm test'), [["node", "--test", "a b.mjs"], ["npm", "test"]]);
@@ -333,4 +334,153 @@ test("only messages a person typed are kept, and long histories keep the first a
     assert.equal(merged.at(-1).id, "8");
     assert.ok(merged.length < 9);
     assert.equal(mergeRequest(merged, [long[8]]), merged);
+});
+
+const commit = (ctx, dir, message = "work") => { ctx.git(dir, "add", "-A"); ctx.git(dir, "commit", "-qm", message); };
+const finish = (ctx, work, id) => {
+    const result = ctx.done(work.worktreePath, "node", "check.mjs", `${id}.txt`);
+    assert.ok(result.ok, result.text);
+};
+
+test("merging later untested commits does not complete a ticket", t => {
+    const ctx = repo(t);
+    ctx.plan([slice("a")]);
+    const work = ctx.begin();
+    edit(work.worktreePath, "a");
+    commit(ctx, work.worktreePath);
+    finish(ctx, work, "a");
+    edit(work.worktreePath, "a", "broken\n");
+    commit(ctx, work.worktreePath);
+    ctx.git(ctx.main, "merge", "-q", work.branch);
+    assert.notEqual(ctx.audit(), "complete");
+    edit(work.worktreePath, "a", "new again\n");
+    commit(ctx, work.worktreePath);
+    finish(ctx, work, "a");
+    assert.equal(ctx.audit(), "complete");
+});
+
+test("a dependent ticket never starts from commits its parent did not own", t => {
+    const ctx = repo(t);
+    ctx.plan([slice("a"), slice("b", { dependsOn: ["a"] })]);
+    const work = ctx.begin();
+    edit(work.worktreePath, "a");
+    commit(ctx, work.worktreePath);
+    finish(ctx, work, "a");
+    edit(work.worktreePath, "c", "rogue\n");
+    commit(ctx, work.worktreePath);
+    assert.equal(ctx.begin().acquired, false);
+    ctx.git(work.worktreePath, "reset", "-q", "--hard", "HEAD~1");
+    assert.equal(ctx.begin().acquired, true);
+});
+
+test("local tickets keep working when the base branch or a parent commit moves", t => {
+    const ctx = repo(t);
+    ctx.plan([slice("a"), slice("b"), slice("c", { dependsOn: ["b"] })]);
+    const a = ctx.begin("--slice", "a");
+    const b = ctx.begin("--slice", "b");
+    edit(a.worktreePath, "a");
+    commit(ctx, a.worktreePath);
+    finish(ctx, a, "a");
+    ctx.git(ctx.main, "merge", "-q", a.branch);
+    edit(b.worktreePath, "b");
+    commit(ctx, b.worktreePath);
+    ctx.git(b.worktreePath, "rebase", "-q", "main");
+    finish(ctx, b, "b");
+    const c = ctx.begin("--slice", "c");
+    edit(c.worktreePath, "c");
+    commit(ctx, c.worktreePath);
+    ctx.git(b.worktreePath, "commit", "-q", "--amend", "-m", "Reworded");
+    finish(ctx, c, "c");
+    assert.equal(ctx.audit(), "complete");
+    edit(b.worktreePath, "b", "new, but different\n");
+    commit(ctx, b.worktreePath);
+    finish(ctx, b, "b");
+    const blocked = ctx.done(c.worktreePath, "node", "check.mjs", "c.txt");
+    assert.match(blocked.text, /changed after this ticket started from it\. Rebase onto/);
+});
+
+test("finished work reopens on a newer failure or a changed plan, and can finish again after edits", t => {
+    const ctx = repo(t);
+    writeFileSync(join(ctx.main, ".gitignore"), "tmp/\n");
+    writeFileSync(join(ctx.main, "flaky.mjs"), 'import { existsSync } from "node:fs";\nprocess.exit(existsSync("tmp/fail") ? 1 : 0);\n');
+    commit(ctx, ctx.main);
+    ctx.plan([slice("a", { verificationCmds: ["node flaky.mjs"] })]);
+    const { worktreePath: dir } = ctx.begin();
+    edit(dir, "a");
+    assert.ok(ctx.done(dir, "node", "flaky.mjs").ok);
+    mkdirSync(join(dir, "tmp"));
+    writeFileSync(join(dir, "tmp", "fail"), "");
+    ctx.keel(dir, "check", "--", "node", "flaky.mjs");
+    assert.notEqual(ctx.audit(), "complete");
+    rmSync(join(dir, "tmp"), { recursive: true });
+    edit(dir, "a", "new and better\n");
+    assert.ok(ctx.done(dir, "node", "flaky.mjs").ok);
+    assert.equal(ctx.audit(), "complete");
+    ctx.keel(ctx.main, "workitem", "set_strategy", "demo", "--json", JSON.stringify({ slices: [slice("a", { verificationCmds: ["node -e process.exit(7)"] })] }));
+    assert.notEqual(ctx.audit(), "complete");
+});
+
+test("a pull request cannot be verified without the files that were tested", t => {
+    const ctx = repo(t);
+    writeFileSync(join(ctx.main, ".gitignore"), "made/\n");
+    commit(ctx, ctx.main);
+    const command = "node check.mjs a.txt made/x.txt";
+    ctx.plan([slice("a", { noPush: false, files: ["a.txt", "made/x.txt"], verificationCmds: [command] })]);
+    const { worktreePath: dir } = ctx.begin();
+    edit(dir, "a");
+    mkdirSync(join(dir, "made"));
+    writeFileSync(join(dir, "made", "x.txt"), "new\n");
+    commit(ctx, dir);
+    assert.match(ctx.done(dir, ...command.split(" ")).text, /does not contain the tested version of: made\/x\.txt/);
+    ctx.git(dir, "add", "-f", "made/x.txt");
+    ctx.git(dir, "commit", "-qm", "add file");
+    assert.ok(ctx.done(dir, ...command.split(" ")).ok);
+});
+
+test("workstreams share a repository without sharing checkouts or blocking each other", t => {
+    const ctx = repo(t);
+    ctx.plan([slice("a-b"), slice("c")].map(item => ({ ...item, files: [`${item.sliceId[0]}.txt`], verificationCmds: [`node check.mjs ${item.sliceId[0]}.txt`] })));
+    ctx.keel(ctx.main, "workitem", "open", "demo-a", "--json", JSON.stringify({ title: "Other", baseBranch: "main", slices: [slice("b"), slice("c")] }));
+    const one = ctx.begin("--slice", "a-b");
+    const two = JSON.parse(ctx.keel(ctx.main, "begin", "demo-a", "--slice", "b").out);
+    assert.notEqual(one.worktreePath, two.worktreePath);
+    const broken = join(ctx.main, ".git", "keel", "workstreams", "broken");
+    mkdirSync(broken);
+    writeFileSync(join(broken, "workstream.json"), "{oops");
+    edit(two.worktreePath, "b");
+    finish(ctx, two, "b");
+    const gaps = JSON.parse(ctx.keel(ctx.main, "workitem", "audit", "demo-a").out).evidenceGaps;
+    assert.ok(!gaps.some(gap => gap.reason === "orphan_worktree"));
+});
+
+test("a failed launch can be retried in its own checkout, and a ticket can claim another file", t => {
+    const ctx = repo(t);
+    ctx.plan([slice("a")]);
+    const first = ctx.begin();
+    assert.ok(ctx.keel(ctx.main, "workitem", "release", "demo", "--json", JSON.stringify({
+        sliceId: "a", attemptId: first.attemptId, expectedRevision: first.revision, reason: "spawn_failed" })).ok);
+    const second = ctx.begin();
+    assert.notEqual(second.worktreePath, first.worktreePath);
+    edit(second.worktreePath, "a");
+    edit(second.worktreePath, "c");
+    assert.match(ctx.done(second.worktreePath, "node", "check.mjs", "a.txt").text, /outside your ticket: c\.txt/);
+    assert.ok(ctx.keel(second.worktreePath, "own", "c.txt", "--reason", "The change needs it").ok);
+    finish(ctx, second, "a");
+    assert.equal(ctx.audit(), "complete");
+});
+
+test("a timeout stops everything the check started", async t => {
+    const { main } = repo(t);
+    writeFileSync(join(main, "slow.mjs"), 'import { spawn } from "node:child_process";\nspawn(process.execPath, ["-e", "setTimeout(() => {}, 20000)"], { stdio: "inherit" });\nsetTimeout(() => {}, 20000);\n');
+    const started = Date.now();
+    const result = await runCheck(["node", "slow.mjs"], { cwd: main, timeoutMs: 1000, echo: false });
+    assert.equal(result.timedOut, true);
+    assert.ok(Date.now() - started < 10_000);
+});
+
+test("commands shown to workers survive being pasted back", () => {
+    for (const argv of [["node", "t.mjs", "A=1&B=2"], ["npx.cmd", "--grep", "a b"], ["node", "x", "$HOME"], ["node", "x", "it's"]]) {
+        assert.deepEqual(splitCommand(showCommand(argv)), [argv]);
+    }
+    assert.equal(showCommand(["node", "x", "A=1&B=2", "$x"]), `node x "A=1&B=2" '$x'`);
 });

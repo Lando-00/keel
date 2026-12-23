@@ -27,7 +27,7 @@ import { resolveRunPolicy } from "./run-policy.mjs";
 import { planResume, renderResume } from "./recovery-plan.mjs";
 import { auditCompletion } from "./completion.mjs";
 import { checkSource, finishLocal, observeLocal, recordRetry } from "./local-delivery.mjs";
-import { fingerprintLocal } from "./evidence.mjs";
+import { untestedInCommit, fingerprintLocal } from "./evidence.mjs";
 import { mergeRequest } from "./request.mjs";
 import { renderTicket } from "./ticket.mjs";
 import { observeGit, reconcile } from "./reconcile.mjs";
@@ -851,7 +851,28 @@ async function observeLiveGit(cwd, ws) {
         }
     }
     const { root } = await resolveStoreRoot(cwd, { create: false });
-    return observeLocal(ws, await observeGit({ cwd, ws: { ...ws, sliceRecords: viewRecords } }), workstreamDir(root, ws.slug));
+    const live = await observeGit({ cwd, ws: { ...ws, sliceRecords: viewRecords }, claimed: claimedElsewhere(root, ws.slug) });
+    return observeLocal(ws, live, workstreamDir(root, ws.slug));
+}
+
+/** Checkouts and branches recorded by other workstreams. An unreadable record cannot claim anything. */
+export function claimedElsewhere(root, slug) {
+    const parent = join(root, "workstreams");
+    const names = [];
+    for (const other of existsSync(parent) ? readdirSync(parent) : []) {
+        if (other === slug) continue;
+        try {
+            const ws = loadMergedWorkstream(root, other);
+            if (ws?.spike?.branch) names.push(ws.spike.branch);
+            for (const record of Object.values(ws?.sliceRecords ?? {})) {
+                for (const owner of [record, record.attempt?.preflight, record.attempt?.left, ...(record.previousAttempts ?? []).map(item => item.left)]) {
+                    if (owner?.branch && owner !== record.attempt?.preflight) names.push(owner.branch);
+                    if (owner?.worktreePath) names.push(canonicalComparePath(owner.worktreePath));
+                }
+            }
+        } catch {}
+    }
+    return names;
 }
 
 async function isGitAncestor(cwd, ancestorSha, descendantSha) {
@@ -1209,7 +1230,7 @@ export async function recordWorkerEvidence({ cwd = process.cwd(), slug, sliceId,
             const live = await observeGit({ cwd, ws });
             const needsCommit = ws.strategy.slices.filter(s => s.dependsOn?.includes(sliceId)).map(s => s.sliceId);
             next = await finishLocal(slice, record, live.slices[sliceId], request,
-                { strategy: ws.strategy, storeDir: dir, needsCommit });
+                { strategy: ws.strategy, storeDir: dir, baseBranch: ws.baseBranch, needsCommit });
             if (next === record) return record;
         } else {
             throw new Error(`Unknown evidence action '${action}'.`);
@@ -1234,8 +1255,15 @@ export async function locateWorker({ cwd = process.cwd(), attemptId } = {}) {
     const checkout = topology.currentCheckoutRoot;
     const parent = join(root, "workstreams");
     const matches = [];
+    const unreadable = [];
     for (const slug of existsSync(parent) ? readdirSync(parent) : []) {
-        const ws = loadMergedWorkstream(root, slug);
+        let ws;
+        try {
+            ws = loadMergedWorkstream(root, slug);
+        } catch {
+            unreadable.push(slug);
+            continue;
+        }
         for (const slice of ws?.strategy?.slices ?? []) {
             const record = ws.sliceRecords[slice.sliceId];
             if (!record?.attempt || record.malformed) continue;
@@ -1250,7 +1278,8 @@ export async function locateWorker({ cwd = process.cwd(), attemptId } = {}) {
         throw new Error(found.length
             ? `Several tickets use this ${attemptId ? "attempt ID" : "checkout"}: ${found.map(m => `${m.ws.slug}/${m.slice.sliceId}`).join(", ")}. Ask the coordinator.`
             : attemptId ? `No ticket has attempt '${attemptId}' in this repository. Copy the start command from your ticket.`
-                : `No Keel ticket is linked to '${checkout}'. Run the start command from your ticket first.`);
+                : `No Keel ticket is linked to '${checkout}'. Run the start command from your ticket first.${
+                    unreadable.length ? ` These saved workstreams could not be read: ${unreadable.join(", ")}.` : ""}`);
     }
     return { ...found[0], checkout, topology, storeDir: workstreamDir(root, found[0].ws.slug) };
 }
@@ -1662,6 +1691,7 @@ export async function updateSliceStatus({
     const planSnapshot = ws => JSON.stringify([ws.baseBranch, ws.strategy, ws.carveSummary]);
     let auditedFence = null;
     let checksSource = "reported";
+    let sourceDigest = null;
     let observedPlan;
     if (wantsVerify || wantsMerge) {
         const preWs = loadMergedWorkstream(root, targetSlug);
@@ -1713,8 +1743,14 @@ export async function updateSliceStatus({
                 );
             }
             auditedFence = preObsSlice;
-            if (preWs.strategy.proof === "observed" && preRec.attempt?.preflight?.launchMode !== "remote") {
-                const { digest } = await fingerprintLocal({ cwd: preObsSlice.worktreePath, slice: preSlice, baseSha });
+            if (preRec.attempt?.preflight?.launchMode !== "remote") {
+                const worktree = preObsSlice.worktreePath;
+                const { digest, manifest } = await fingerprintLocal({ cwd: worktree, slice: preSlice, baseSha });
+                const missing = await untestedInCommit({ cwd: worktree, slice: preSlice, manifest });
+                if (missing.length) {
+                    throw new Error(`The commit does not contain the tested version of: ${missing.join(", ")}. Git may be ignoring these files. Commit them (git add -f if needed), then finish again.`);
+                }
+                sourceDigest = digest;
                 checksSource = checkSource(preWs.strategy, preSlice, preRec, digest);
             }
         }
@@ -1824,7 +1860,7 @@ export async function updateSliceStatus({
             if (wantsVerify) {
                 steps.push([state === "verified" ? "verify" : "update", {
                     targetBranch: targetBranch ?? prev.targetBranch,
-                    checks: { ...checks, fenceClean: auditedFence !== null, source: checksSource },
+                    checks: { ...checks, fenceClean: auditedFence !== null, source: checksSource, sourceDigest },
                 }, { ...liveSlice, carveRequired: effectiveCarveRequired }]);
             }
             if (wantsBlock) steps.push(["block"]);
@@ -2170,7 +2206,7 @@ async function unfinishedCheckouts(root, slug, ws, held) {
 }
 
 const words = value => String(value ?? "").toLowerCase().normalize("NFKD").match(/[\p{L}\p{N}]+/gu) ?? [];
-const FILLER = new Set(["the", "a", "an", "my", "our", "continue", "resume", "carry", "on", "with", "work", "working", "feature", "please", "goal", "keep", "going"]);
+const FILLER = new Set(["the", "an", "my", "our", "continue", "resume", "carry", "with", "work", "working", "feature", "please", "goal", "keep", "going"]);
 
 /** Chooses which saved goal to continue. Returns one slug, or named choices when the answer is not certain. */
 export async function resolveGoal({ cwd = process.cwd(), text = "" } = {}) {
@@ -2201,7 +2237,9 @@ export async function resolveGoal({ cwd = process.cwd(), text = "" } = {}) {
         return { slug: ws.slug, title: ws.title, status, progress: total ? `${done}/${total} tickets done${held.length ? `, ${held.length} running` : ""}` : "planning" };
     };
     if (wanted) {
-        const keys = words(wanted).filter(word => !FILLER.has(word));
+        // "a" and "on" are filler after another filler word, but part of the name in "team A" or "report on tax".
+        const keys = words(wanted).filter((word, i, all) => !FILLER.has(word) &&
+            !(["a", "on"].includes(word) && (i === 0 || FILLER.has(all[i - 1]) || all[i - 1] === "on")));
         const scored = goals.map(goal => {
             const have = new Set([...words(goal.title), ...words(goal.slug)]);
             return { goal, score: keys.filter(key => have.has(key)).length };

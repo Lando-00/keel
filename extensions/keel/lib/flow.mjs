@@ -1,11 +1,12 @@
 import { randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
 import { canonicalComparePath, isValidSlug, runCommand } from "./command.mjs";
 import { isPlanned, missingChecks, plannedChecks, runCheck, showCommand } from "./checks.mjs";
 import { auditCarve } from "./carve.mjs";
 import { fingerprintLocal } from "./evidence.mjs";
-import { outsideChanges } from "./local-delivery.mjs";
+import { localBase, outsideChanges } from "./local-delivery.mjs";
 import {
-    buildHandoffPacket, claimSlice, computeWorkstreamFrontier, getWorkstream, locateWorker, recordCheckRun,
+    amendOwnership, buildHandoffPacket, claimSlice, computeWorkstreamFrontier, getWorkstream, locateWorker, recordCheckRun,
     recordWorkerEvidence, releaseSlice, resumeWorkstream, updateSliceStatus,
 } from "./store.mjs";
 import { keelCommand } from "./ticket.mjs";
@@ -39,11 +40,32 @@ function explain(item, plan) {
     return `${reason}: ${item.waitingOn.join(", ")}.`;
 }
 
+// Workstream and ticket names can join into the same folder name, so never adopt an existing checkout.
+async function freeName(topology, wanted) {
+    const taken = async name => existsSync(resolveSiblingWorktreePath(topology, name)) ||
+        await git(topology.mainRepoRoot, "rev-parse", "--verify", "--quiet", `refs/heads/keel/${name}`) !== null;
+    const base = isValidSlug(wanted) ? wanted : wanted.slice(0, 50);
+    return isValidSlug(wanted) && !await taken(wanted) ? wanted : `${base.slice(0, 50)}-${randomBytes(3).toString("hex")}`;
+}
+
+const LOST_RACE = /stale expectedRevision|is not ready to claim|Can only claim planned work|worker checkout already reserved|already exists on branch|Stale revision/;
+
 /**
  * Reserves the next ready ticket, prepares its checkout and returns the worker's instructions.
  * `checkout: "host"` leaves the checkout to the App and has the worker run `start` there.
  */
-export async function beginSlice({ cwd = process.cwd(), slug, sliceId, checkout = "keel", adapter, externalObservations } = {}) {
+export async function beginSlice(request = {}) {
+    for (let tries = 1; ; tries++) {
+        try {
+            return await beginOnce(request);
+        } catch (error) {
+            // Another agent took this ticket first. Look again rather than report bookkeeping.
+            if (tries === 6 || !LOST_RACE.test(error.message)) throw error;
+        }
+    }
+}
+
+async function beginOnce({ cwd = process.cwd(), slug, sliceId, checkout = "keel", adapter, externalObservations } = {}) {
     if (!["keel", "host"].includes(checkout)) throw new Error("Invalid checkout. Use keel or host.");
     const ws = await getWorkstream({ cwd, slug });
     if (!ws?.strategy?.slices?.length) throw new Error("No planned tickets. Use set_strategy first.");
@@ -68,8 +90,7 @@ export async function beginSlice({ cwd = process.cwd(), slug, sliceId, checkout 
     const count = (prior?.previousAttempts?.length ?? 0) + (prior?.attempt ? 2 : 1);
     const attemptId = `${id}-${count}-${randomBytes(3).toString("hex")}`;
     const topology = await resolveRepoTopology(cwd);
-    let name = `${ws.strategy.slices.length > 1 ? `${ws.slug}-${id}` : ws.slug}${count > 1 ? `-${count}` : ""}`;
-    if (!isValidSlug(name)) name = `${id.slice(0, 50)}-${randomBytes(3).toString("hex")}`;
+    const name = await freeName(topology, `${ws.strategy.slices.length > 1 ? `${ws.slug}-${id}` : ws.slug}${count > 1 ? `-${count}` : ""}`);
     const worktreePath = checkout === "keel" ? resolveSiblingWorktreePath(topology, name) : undefined;
     const claim = await claimSlice({
         cwd, slug: ws.slug, sliceId: id, attemptId, expectedRevision: prior?.revision ?? 0,
@@ -82,6 +103,7 @@ export async function beginSlice({ cwd = process.cwd(), slug, sliceId, checkout 
     if (checkout === "keel") {
         try {
             const tree = await ensureWorktree({ cwd, slug: name, branch: `keel/${name}`, baseRef: claim.attempt.baseSha });
+            if (tree.status === "reused") throw new Error(`'${tree.path}' already exists on branch '${tree.branch}'.`);
             record = await updateSliceStatus({ cwd, slug: ws.slug, sliceId: id, attemptId, expectedRevision: claim.revision,
                 worktreePath: tree.path, branch: tree.branch });
         } catch (error) {
@@ -121,9 +143,9 @@ export async function startWorker({ cwd = process.cwd(), attemptId, sessionId } 
 
 // A branch rebased onto a newer target is tested against that target.
 async function testedBase(found) {
-    const { slice, record, checkout } = found;
+    const { ws, slice, record, checkout } = found;
     const pinned = record.baseSha ?? record.attempt.baseSha;
-    if (slice.noPush) return record.attempt.baseSha;
+    if (slice.noPush) return localBase({ cwd: checkout, record, baseBranch: ws.baseBranch });
     const target = record.targetBranch ?? record.attempt.baseBranch;
     const tip = await git(checkout, "rev-parse", "--verify", `refs/heads/${target}^{commit}`);
     if (!tip || tip === pinned) return pinned;
@@ -138,6 +160,14 @@ async function requireReady(found) {
     }
 }
 
+/** Adds files to the ticket that owns this checkout. */
+export async function ownFiles({ cwd = process.cwd(), files, reason, ...options } = {}) {
+    if (!files?.length || !reason?.trim()) throw new Error('Name the files and why: own src/extra.mjs --reason "The change needs it"');
+    const { ws, slice, record } = await locateWorker({ cwd });
+    return amendOwnership({ ...options, cwd, slug: ws.slug, sliceId: slice.sliceId, attemptId: record.attempt.releasedAt == null ? record.attempt.id : undefined,
+        expectedRevision: record.revision, files, reason });
+}
+
 /** Runs one check in the ticket's checkout and records what happened. */
 export async function checkWork({ cwd = process.cwd(), argv, timeoutMs, echo } = {}) {
     if (!argv?.length) throw new Error("Pass the check after --, for example: check -- node --test");
@@ -147,7 +177,7 @@ export async function checkWork({ cwd = process.cwd(), argv, timeoutMs, echo } =
     const baseSha = await testedBase(found);
     const outside = await outsideChanges(checkout, slice, baseSha);
     if (outside.length) {
-        throw new Error(`These changes are outside your ticket: ${outside.join(", ")}. Revert them or call amend_ownership with a reason.`);
+        throw new Error(`These changes are outside your ticket: ${outside.join(", ")}. Undo them, or claim a file you need with: ${keelCommand(`own <file> --reason "<why>"`)}`);
     }
     const source = () => fingerprintLocal({ cwd: checkout, slice, baseSha }).then(result => result.digest);
     const before = await source();
@@ -207,7 +237,8 @@ export async function finishWork({ cwd = process.cwd(), summary, review, limits,
             checks: { testsPassed: true, codeReviewClean: true, ...carveChecks },
             review, outcome: summary, limits, evidenceRoot: "keel", evidencePath: run.receipt });
         const { status } = await resumeWorkstream({ cwd, slug: ws.slug, action: "audit" });
-        return { finished: true, record: done, message: `Finished ${slice.sliceId}. Workstream: ${status}.` };
+        const empty = await git(checkout, "rev-parse", "HEAD") === done.localCompletion.baseSha && !await git(checkout, "status", "--porcelain");
+        return { finished: true, record: done, message: `Finished ${slice.sliceId}. Workstream: ${status}.${empty ? " Note: this ticket changed no files." : ""}` };
     }
     const dirty = await git(checkout, "status", "--porcelain");
     if (dirty) return { finished: false, message: `Commit your changes on this branch, then run done again. The passing checks still count.\n${dirty}` };

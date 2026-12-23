@@ -98,10 +98,17 @@ const direct = {
     plan(ctx, slices) { ctx.keel(ctx.main, ["workitem", "open", "job"], { title: "Job", baseBranch: "main", slices }); },
     begin(ctx, id) {
         const work = ctx.keel(ctx.main, ["begin", "job", "--slice", id]).json();
-        return work.acquired ? { id, dir: work.worktreePath } : null;
+        return work.acquired ? { id, dir: work.worktreePath, attemptId: work.attemptId, revision: work.revision } : null;
     },
     reserve(ctx, id) { return this.begin(ctx, id); },
-    finish(ctx, work) {
+    finish(ctx, work, tested = true) {
+        if (!tested) {
+            // Make the same false report the older version accepts, then try the normal route too.
+            writeFileSync(join(work.dir, ".receipt"), "passed\n");
+            ctx.keel(ctx.main, ["workitem", "complete_local", "job"], { sliceId: work.id, attemptId: work.attemptId,
+                expectedRevision: work.revision, noPush: true, checks: { testsPassed: true, codeReviewClean: true },
+                review: "Read the diff", outcome: "Changed", evidencePath: ".receipt" });
+        }
         return ctx.keel(work.dir, ["done", "--summary", "Changed", "--review", "Read the diff", "--", "node", "check.mjs", `${work.id}.txt`]).ok;
     },
     recover(ctx) { ctx.keel(ctx.main, ["workitem", "resume", "job"]); },
@@ -179,7 +186,7 @@ const REQUESTS = ["Add a session list to the sidebar", "Add a dark theme", "Make
 
 function guideSize(checkout) {
     const folder = join(checkout, "skills", "keel");
-    const files = [join(folder, "SKILL.md"), ...["execute-and-ship.md", "pr-strategies.md"].map(name => join(folder, "references", name))];
+    const files = [join(folder, "SKILL.md"), ...["execute-and-ship.md", "delivery.md", "recovery.md", "pr-strategies.md"].map(name => join(folder, "references", name))];
     return files.filter(existsSync).reduce((sum, file) => sum + readFileSync(file, "utf8").replaceAll("\r\n", "\n").length, 0);
 }
 
@@ -220,8 +227,8 @@ function table(before, after) {
         const [a, b] = [before.traps[name], after.traps[name]];
         rows.push([`Trap: ${name}`, a, b, a === b ? "same" : b === "caught" ? "fixed" : "worse"]);
     }
-    rows.push(["Skills suggested for an ordinary request", before.skillsPerRequest.toFixed(1), after.skillsPerRequest.toFixed(1), change(before.skillsPerRequest, after.skillsPerRequest)]);
-    rows.push(["Guide an agent reads to build (characters)", before.guideCharacters, after.guideCharacters, change(before.guideCharacters, after.guideCharacters)]);
+    rows.push(["Skills suggested when the request names no risk", before.skillsPerRequest.toFixed(1), after.skillsPerRequest.toFixed(1), change(before.skillsPerRequest, after.skillsPerRequest)]);
+    rows.push(["All build and recovery guidance (characters)", before.guideCharacters, after.guideCharacters, change(before.guideCharacters, after.guideCharacters)]);
     return rows.map((row, i) => `| ${row.join(" | ")} |${i ? "" : "\n| --- | ---: | ---: | --- |"}`).join("\n");
 }
 

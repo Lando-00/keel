@@ -41,7 +41,7 @@ import {
     switchWorkstream,
     updateSliceStatus,
 } from "./store.mjs";
-import { beginSlice, startWorker } from "./flow.mjs";
+import { beginSlice, ownFiles, startWorker } from "./flow.mjs";
 import { auditWorktrees, ensureWorktree, listWorktrees, removeWorktree } from "./worktree.mjs";
 
 // Plugin discovery starts two processes, so only look when a ticket names a skill or risk.
@@ -180,7 +180,7 @@ export async function dispatchWorkstreamTool(args = {}, cwd = process.cwd(), ada
             ].join("\n");
         }
         case "amend_ownership":
-            return JSON.stringify(await amendOwnership({ ...args, cwd }), null, 2);
+            return JSON.stringify(await (args.sliceId ? amendOwnership({ ...args, cwd }) : ownFiles({ ...args, cwd })), null, 2);
         case "release":
             return JSON.stringify(await releaseSlice({ ...args, cwd }), null, 2);
         case "reconcile": {
