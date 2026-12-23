@@ -11,7 +11,7 @@
   "plugins": [
     {
       "name": "keel",
-      "description": "Coordinate long-running Copilot work across GitHub and Azure DevOps. Start with /keel-help for setup, advice, teaching and recovery.",
+      "description": "Coordinate long-running Copilot work across GitHub and Azure DevOps. Start with /keel-help.",
       "version": "0.7.0",
       "source": ".",
       "autoUpdate": true

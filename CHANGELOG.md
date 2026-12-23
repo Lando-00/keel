@@ -6,11 +6,32 @@
 
 - Keel runs each ticket's check itself and ties the result to the exact files. A worker can no longer finish by saying the tests passed. Set `proof: "reported"` to trust workers; the audit flags those tickets.
 - Workers finish with one command, `done -- <check>`. They need no attempt IDs, revisions, delivery keys or evidence files.
-- `begin` takes about half as long.
+- `open` can start the first ticket in the same call.
 - `open` accepts tickets, so a plan takes one call. `begin` reserves a ticket, prepares its checkout and returns the instructions.
 - Finished work reopens if its check later fails, its plan changes, or untested commits are added. Run `done` again to finish it.
 - A pull request is refused when its commit lacks a file that was tested, such as one Git ignores.
 - Checks refuse common package installs and inline shell commands, because your command approval sees only the outer Keel command. A timeout stops everything the check started.
+
+**Proving what a command cannot**
+
+- A ticket can ask an agent to test something, such as a deployed service or a screen, and hand in evidence. It can require a fresh agent or a deployed build of the exact commit.
+- "Could not tell" never passes. Editing the code or losing the evidence reopens the ticket.
+- Long jobs survive a restart. Their link is saved and the result is collected later.
+- Keel points out a new test that also passes on the old code.
+- The audit lists agent-tested results, weak tests and any required proof that was dropped after work started.
+- Agents learn how each project is tested and choose the least that proves the change.
+
+**Planning**
+
+- Grilling sends separate questions to subagents and asks you only what evidence cannot settle. It ends with a list of what was decided for you.
+- Challengers come from a different company than the agent's own model, and need a failing example.
+- Improvement goals aim for 100x, or show the measured limit.
+- Starting a goal that matches unfinished work offers to continue it.
+
+**Fewer commands**
+
+- Five commands remain: `/keel`, `/keel-resume`, `/keel-status`, `/keel-grill` and `/keel-help`. `/keel-status` replaces `/keel-workstream`, and `/keel-help` includes `/keel-setup`.
+- Removed: `/keel-setup`, `/keel-advice`, `/keel-teach`, `/keel-carve`, `/keel-carve-status`, `/keel-wt`, `/keel-workstream`, `/workitem`, `/wt`, `/advise`, `/advice` and `/carve-status`. Ask for these in your own words. Agents still have the tools.
 
 **Continuing work**
 

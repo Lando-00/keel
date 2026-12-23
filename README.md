@@ -15,17 +15,19 @@ Say what you want in your own words.
 | --- | --- |
 | Build something large | `/keel Add saved searches. Keep it local.` |
 | Continue after a restart | `/keel-resume the saved searches feature` |
-| See where things stand | `/keel-workstream status` |
-| Settle a design first | `/keel-grill auto Should saved searches follow the user or the project?` |
-| Ask about the build while it runs | `/keel-teach Why is the second worker waiting?` |
-| Split a big prototype into reviewable PRs | `/keel-carve spike/search` |
-| Check your setup | `/keel-setup` |
+| See where things stand | `/keel-status` |
+| Settle a design first | `/keel-grill Should saved searches follow the user or the project?` |
+| See the commands and check your setup | `/keel-help` |
 
-`/keel-resume` on its own continues the only unfinished goal, or shows you a list.
+`/keel-resume` on its own continues the only unfinished goal, or shows you a list. `/keel-grill` answers what it can from evidence and asks you only what is left. Start with `interview` to be asked one question at a time.
+
+For anything else, just ask: "split this prototype into PRs", "teach me how this works", "set up Azure DevOps for Keel".
 
 ## What it guarantees
 
-- **Checks are seen, not claimed.** Keel runs each ticket's check itself and ties the result to the exact files. Edit a file afterwards and the result no longer counts. If a result was only reported by a worker, the audit says so.
+- **Checks are seen, not claimed.** Keel runs each ticket's check itself and ties the result to the exact files. Edit a file afterwards and the result no longer counts.
+- **Judgement needs evidence.** When no command can settle a result, an agent tests it and hands in what it saw. "Could not tell" never passes. The audit separates what Keel saw from what an agent tested.
+- **Nothing required is dropped quietly.** If a plan stops asking for proof after work has started, the audit says what was dropped and why.
 - **Workers stay apart.** Each ticket has its own checkout and its own files.
 - **Restarts are safe.** Plans, running workers and results are saved in the repository's Git folder. Keel never starts a second worker while the first might still be running.
 - **Nothing is merged for you.** Local-only work is never pushed.
@@ -42,7 +44,25 @@ Keel runs the check. If it passes on the current files, the ticket is finished. 
 
 The check command stays visible in the command line, so your usual command approval still applies. Keel refuses package installs and inline shell commands there, so a check cannot hide one.
 
+### When a command is not enough
+
+Keel has no built-in idea of how your project is tested. The agent learns that from your repository and picks the least that proves the change.
+
+| The result is... | Proof |
+| --- | --- |
+| Settled by an exit code | A command that Keel runs |
+| Something to look at or judge | An agent test, with evidence |
+| Risky or easy to fool yourself about | The same, by a fresh agent that did not write the code |
+| Only true once deployed | A test of the running service, matched to the ticket's commit |
+
+`test <name>` pins the code and prints a brief that any agent can follow. `prove <name>` records the result and keeps a copy of the evidence. A long job can be saved with `test <name> --run <link>`, so a restart collects it instead of starting it again.
+
+Keel can check that evidence exists and matches the code. It cannot check that the agent judged it well, or that the tester really was a different agent.
+
+If a new test also passes on the old code, Keel points that out. It never blocks, because a refactor should pass both.
+
 `node scripts/keel-cli.mjs --help` lists every command.
+
 ## Install
 
 ```powershell
@@ -61,9 +81,9 @@ copilot plugin marketplace add Lando-00/porthole
 copilot plugin install porthole@porthole-marketplace
 ```
 
-After installing Keel, start a new session. `/keel-setup --print` shows a local report without a model turn. `/keel-setup` starts a guided conversation. Review the proposed commands and choose which companions to install, or keep Keel alone. Discovery never installs anything.
+After installing Keel, start a new session. `/keel-help --print` shows the commands and a setup report without a model turn. `/keel-help` explains them in chat. Review the proposed commands and choose which companions to install, or keep Keel alone. Discovery never installs anything.
 
-`/keel-setup defaults standard adaptive off` saves a profile, adaptive parallelism and Learn choice under `COPILOT_HOME/keel/defaults.json` (normally `~/.copilot/keel/defaults.json`). Replace `adaptive` with a number to set an explicit worker limit for new runs. Use `on` for teaching. The `learn` profile requires `on`.
+`/keel-help defaults standard adaptive off` saves a profile, adaptive parallelism and Learn choice under `COPILOT_HOME/keel/defaults.json` (normally `~/.copilot/keel/defaults.json`). Replace `adaptive` with a number to set an explicit worker limit for new runs. Use `on` for teaching. The `learn` profile requires `on`.
 
 The advisor checks local plugin and skill inventory on demand. A missing companion is not a reason to drop a required check. Confirm suggestions against skills available in the current session. User-only commands such as `/mattpocock-skills:teach` remain manual.
 
@@ -73,7 +93,7 @@ Keel starts no background process until you use it.
 
 | Setting | Effect |
 | --- | --- |
-| `/keel-setup defaults standard adaptive off` | Save your usual profile, worker limit and teaching choice |
+| `/keel-help defaults standard adaptive off` | Save your usual profile, worker limit and teaching choice |
 | Profile `quick`, `standard`, `full` | How much planning and review large work gets |
 | Profile `explore` | Record findings only, no production work |
 | `maxConcurrentWorkers` | A hard limit on workers. Otherwise Keel adapts |
@@ -85,7 +105,7 @@ Say so when you start: `/keel Build saved searches. Continue unattended and open
 
 ## Azure DevOps
 
-Run `/workitem init-ado` in the repository. Keel detects the organization, writes a short tracker guide if you have none, and accepts `AB#1234` in `/keel`.
+Ask Copilot to "set up Azure DevOps for Keel". It detects the organization, writes a short tracker guide if you have none, and accepts `AB#1234` in `/keel`.
 
 ## Optional companions
 

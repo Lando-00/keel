@@ -40,6 +40,10 @@ Acceptance of a **Slice** in the tested checkout without publication. It gives n
 A check that Keel ran itself, tied to the exact files it ran against.
 _Avoid_: Test result, when the result was only reported by a worker.
 
+**Agent test**:
+A result that needed judgement, reported by an agent with evidence and tied to the exact files. An **independent test** is one by an agent that did not write the change.
+_Avoid_: Observed check. Keel did not see this result.
+
 **Verdict**:
 The result of checking a **Slice** against its exit condition and **File fence** at a specific **Slice base** and head revision.
 _Avoid_: Pull request status.
