@@ -61,7 +61,7 @@ Keel keeps a copy of evidence files. It does not open links, and the audit marks
 
 If a new test also passes on the old code, Keel points that out. It never blocks, because a refactor should pass both.
 
-Tickets can pass alone and still break each other. The audit says when that has not been tested. `verify` runs every ticket's checks on the combined work, and refuses while any of it is unfinished or missing. It cannot repeat an agent's test, so the audit says when that was not redone.
+Tickets can pass alone and still break each other. The audit says when that has not been tested. `verify` runs every ticket's checks on the combined work, and refuses while any of it is unfinished or missing. It cannot repeat an agent's test, so the audit says when that was not redone. If an older Keel finished a ticket and its checkout is gone, run `verify` on the base branch to check that ticket again. The audit tells you when.
 
 Some things Keel cannot catch: a check that passes only because of something on your machine that Git does not track, or someone who tampers with the machine or with Keel's saved records.
 

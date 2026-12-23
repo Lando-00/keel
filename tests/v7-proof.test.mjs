@@ -659,3 +659,57 @@ test("ordinary ways of combining and moving on keep finished work complete", t =
         assert.ok(together.ok, `${combine}: ${together.text}`);
     }
 });
+
+// Older versions saved only a digest of the checkout, so nothing else identifies the finished files.
+function finishedByOlderKeel(ctx, work, id) {
+    const path = join(ctx.main, ".git", "keel", "workstreams", "demo", "slices", `${id}.json`);
+    const record = JSON.parse(readFileSync(path, "utf8"));
+    const { attemptId, baseSha, digest, noPush, outcome, review, checks, evidencePath, evidenceDigest } = record.localCompletion;
+    record.localCompletion = { status: "stale", attemptId, baseSha, digest, noPush, outcome, review, checks, evidencePath, evidenceDigest };
+    delete record.runs;
+    writeFileSync(path, JSON.stringify(record));
+    ctx.git(ctx.main, "worktree", "remove", "--force", work.worktreePath);
+    ctx.git(ctx.main, "branch", "-D", work.branch);
+}
+
+test("verify renews work an older Keel finished once its checkout is gone, and only when it is on the base branch", t => {
+    const ctx = repo(t);
+    const [a, b] = twoFinished(ctx);
+    finishedByOlderKeel(ctx, a, "a");
+    finishedByOlderKeel(ctx, b, "b");
+    const verify = (...args) => ctx.keel(ctx.main, "verify", "demo", ...args);
+    assert.match(audit(ctx).nextSteps.map(item => item.next).join(), /checkout is gone.*verify demo --review/);
+    assert.match(verify().text, /run verify again with --review/);
+
+    edit(ctx.main, "a");
+    commit(ctx, ctx.main);
+    assert.match(verify("--review", "Looked").text, /These fail on main: node check\.mjs b\.txt/);
+    assert.notEqual(audit(ctx).status, "complete");
+
+    ctx.git(ctx.main, "switch", "-qc", "elsewhere", "HEAD~1");
+    assert.match(verify("--review", "Looked").text, /includes it/);
+    ctx.git(ctx.main, "switch", "-q", "main");
+
+    edit(ctx.main, "b");
+    commit(ctx, ctx.main);
+    const result = verify("--review", "Both files say new");
+    assert.ok(result.ok, result.text);
+    assert.match(result.text, /Rechecked on main: a, b/);
+    ctx.git(ctx.main, "commit", "-q", "--allow-empty", "-m", "later");
+    assert.equal(audit(ctx).status, "complete", JSON.stringify(audit(ctx).evidenceGaps));
+    assert.deepEqual(audit(ctx).recheckedLater.map(item => [item.sliceId, item.saw]), [["a", "Both files say new"], ["b", "Both files say new"]]);
+});
+
+test("a check that passes anyway cannot renew older work that never reached the base branch", t => {
+    const ctx = repo(t);
+    ctx.plan([slice("a", { verificationCmds: ["node --check check.mjs"] })]);
+    const a = ctx.begin();
+    edit(a.worktreePath, "a");
+    commit(ctx, a.worktreePath);
+    assert.ok(ctx.done(a.worktreePath, "node", "--check", "check.mjs").ok);
+    finishedByOlderKeel(ctx, a, "a");
+    const result = ctx.keel(ctx.main, "verify", "demo", "--review", "Looked");
+    assert.equal(result.ok, false);
+    assert.match(result.text, /a: none of its files changed/);
+    assert.notEqual(audit(ctx).status, "complete");
+});

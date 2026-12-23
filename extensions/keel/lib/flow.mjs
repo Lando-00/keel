@@ -7,8 +7,8 @@ import { auditCarve } from "./carve.mjs";
 import { changedObjects, fingerprintLocal, untestedInCommit } from "./evidence.mjs";
 import { localBase, outsideChanges } from "./local-delivery.mjs";
 import {
-    amendOwnership, buildHandoffPacket, claimSlice, computeWorkstreamFrontier, getWorkstream, locateWorker, recordCheckRun, recordTestResult, recordTestStart, recordTogether, recordTogetherFailed, missingFromCommit,
-    recordWorkerEvidence, releaseSlice, resumeWorkstream, updateSliceStatus,
+    amendOwnership, buildHandoffPacket, claimSlice, computeWorkstreamFrontier, getWorkstream, locateWorker, recordCheckRun, recordRecheck, recordTestResult, recordTestStart, recordTogether, recordTogetherFailed, missingFromCommit,
+    recordWorkerEvidence, releaseSlice, resumeWorkstream, ticketsToRecheck, updateSliceStatus,
 } from "./store.mjs";
 import { checkReport, describeMissing, missingTests, stillOpen } from "./proof.mjs";
 import { keelCommand, renderTestBrief } from "./ticket.mjs";
@@ -345,16 +345,44 @@ export async function finishWork({ cwd = process.cwd(), summary, review, limits,
 
 /** Runs every ticket's checks on one checkout that holds all their work, and records that they pass together. */
 export async function verifyTogether({ cwd = process.cwd(), slug, review, timeoutMs, echo } = {}) {
-    const ws = await getWorkstream({ cwd, slug });
+    let ws = await getWorkstream({ cwd, slug });
     if (!ws?.strategy?.slices?.length) throw new Error("No planned tickets to verify.");
     const { currentCheckoutRoot: checkout } = await resolveRepoTopology(cwd);
     requireTop(cwd, checkout);
     const { slices } = ws.strategy;
-    const unfinished = slices.filter(slice => ws.sliceRecords[slice.sliceId]?.implementation !== "done").map(slice => slice.sliceId);
-    if (unfinished.length) return { passed: false, message: `These tickets are not finished: ${unfinished.join(", ")}. Finish them, combine the work, then run verify again.` };
     const state = async () => [await git(checkout, "rev-parse", "HEAD"), await git(checkout, "status", "--porcelain")];
     const [headSha, dirty] = await state();
-    if (dirty) throw new Error(`Commit or set aside these changes first, so the result belongs to one commit:\n${dirty}`);
+    const clean = () => { if (dirty) throw new Error(`Commit or set aside these changes first, so the result belongs to one commit:\n${dirty}`); };
+    const runs = new Map();
+    const runOnce = async argv => {
+        const name = showCommand(argv);
+        if (!runs.has(name)) runs.set(name, { argv, ...await runCheck(argv, { cwd: checkout, timeoutMs, echo }) });
+        return runs.get(name).exitCode === 0;
+    };
+    let rechecked = "";
+    const old = await ticketsToRecheck({ cwd, ws, headSha });
+    if (old.slices.length) {
+        clean();
+        const names = old.slices.map(slice => slice.sliceId).join(", ");
+        const stop = message => ({ passed: false, message });
+        if (!old.upToDate) return stop(`The checkouts of ${names} are gone, so they are checked on ${ws.baseBranch}. Run verify there, or on a branch that includes it.`);
+        const asked = old.slices.filter(slice => slice.prove?.length || slice.carveRequired).map(slice => slice.sliceId);
+        if (asked.length) return stop(`${asked.join(", ")} also needs an agent's test or a prototype check, which verify cannot repeat. Recreate its checkout at the recorded path and branch, then run done there.`);
+        if (!review?.trim()) return stop(`An older Keel finished ${names} without saving which files it tested, and the checkouts are gone. Check that this work is in ${ws.baseBranch}, then run verify again with --review "<what you saw>".`);
+        const failed = [];
+        for (const argv of new Map(old.slices.flatMap(plannedChecks).map(argv => [showCommand(argv), argv])).values()) if (!await runOnce(argv)) failed.push(showCommand(argv));
+        if (failed.length) return stop(`These fail on ${ws.baseBranch}: ${failed.join("; ")}. ${names} stays open.`);
+        const [now, left] = await state();
+        if (now !== headSha || left) return stop("The checkout changed while the checks ran. Clean it up and run verify again.");
+        const open = await recordRecheck({ cwd, checkout, slug: ws.slug, sliceIds: old.slices.map(slice => slice.sliceId), headSha, review: review.trim(), runs });
+        const renewed = old.slices.map(slice => slice.sliceId).filter(id => !open.includes(id));
+        rechecked = renewed.length ? `Rechecked on ${ws.baseBranch}: ${renewed.join(", ")}.\n` : "";
+        if (open.length) return stop(`${rechecked}${open.join(", ")}: none of its files changed since it started, so its work does not appear to be here. Merge that work first. If it was never meant to change files, recreate its checkout at the recorded path and branch, then run done there.`);
+        ws = await getWorkstream({ cwd, slug });
+    }
+    const unfinished = slices.filter(slice => ws.sliceRecords[slice.sliceId]?.implementation !== "done").map(slice => slice.sliceId);
+    if (unfinished.length) return { passed: false, message: `${rechecked}These tickets are not finished: ${unfinished.join(", ")}. Finish them, combine the work, then run verify again.` };
+    clean();
     const absent = await missingFromCommit({ cwd, ws, headSha });
     if (absent.length) return { passed: false, message: `This commit does not contain: ${absent.join(", ")}. Commit and merge that work here, then run verify again.` };
     const { evidenceGaps } = await resumeWorkstream({ cwd, slug: ws.slug, action: "audit" });
@@ -364,10 +392,7 @@ export async function verifyTogether({ cwd = process.cwd(), slug, review, timeou
     const checks = [...new Map(slices.flatMap(plannedChecks).map(argv => [showCommand(argv), argv])).values()];
     if (!checks.length && !review?.trim()) throw new Error('These tickets have no commands to run together. Test the combined result yourself, then run verify again with --review "<what you saw>".');
     const failed = [];
-    for (const argv of checks) {
-        const result = await runCheck(argv, { cwd: checkout, timeoutMs, echo });
-        if (result.exitCode !== 0) failed.push(showCommand(argv));
-    }
+    for (const argv of checks) if (!await runOnce(argv)) failed.push(showCommand(argv));
     if (failed.length) {
         await recordTogetherFailed({ cwd, slug: ws.slug, headSha, checks: failed });
         return { passed: false, message: `These fail on the combined work: ${failed.join("; ")}. The workstream stays open until verify passes.` };
@@ -375,6 +400,6 @@ export async function verifyTogether({ cwd = process.cwd(), slug, review, timeou
     const [now, left] = await state();
     if (now !== headSha || left) return { passed: false, message: "The checkout changed while the checks ran. Clean it up and run verify again." };
     const { together } = await recordTogether({ cwd, slug: ws.slug, headSha, agentTests, review: review?.trim() });
-    const passed = checks.length ? `All ${checks.length} checks pass together at ${headSha.slice(0, 7)}.` : `Recorded for ${headSha.slice(0, 7)}.`;
+    const passed = rechecked + (checks.length ? `All ${checks.length} checks pass together at ${headSha.slice(0, 7)}.` : `Recorded for ${headSha.slice(0, 7)}.`);
     return { passed: true, message: agentTests.length && !together.review ? `${passed}\nAgent tests were not repeated on the combined work: ${agentTests.join(", ")}. If other tickets could affect them, test again here and run verify with --review "<what you saw>".` : passed };
 }
