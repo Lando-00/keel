@@ -8,7 +8,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { resolveProfile } from "../extensions/keel/lib/profiles.mjs";
-import { dispatchAdviseTool, dispatchWorkstreamTool } from "../extensions/keel/lib/tools.mjs";
+import { dispatchWorkstreamTool } from "../extensions/keel/lib/tools.mjs";
 
 const cli = fileURLToPath(new URL("../scripts/keel-cli.mjs", import.meta.url));
 const tools = new URL("../extensions/keel/lib/tools.mjs", import.meta.url).href;
@@ -447,10 +447,9 @@ test("host and Learn choices change delivery and teaching modes but not profile 
             for (const learn of [false, true]) {
                 const args = { slug, profile, learn, capabilities: { createSession, taskWorkers: true } };
                 const policy = resolveProfile(args);
-                const advice = JSON.parse(await dispatchAdviseTool(args, cwd));
                 const mode = createSession ? "worktree-session" : "worktree-task";
                 const teach = createSession ? "interactive-session" : "inline-packet";
-                for (const result of [policy, advice]) {
+                for (const result of [policy]) {
                     assert.equal(result.profile, profile);
                     assert.equal(result.workerMode, profile === "explore" ? "none" : mode);
                     assert.equal(result.teachMode, learn || profile === "learn" ? teach : "off");
@@ -466,8 +465,7 @@ test("ADO stacked PR guidance targets the parent then release", async t => {
     git(cwd, "remote", "set-url", "origin", "https://dev.azure.com/example/project/_git/repo");
     await open();
     assert.equal((await json("json")).baseBranch, "release");
-    const advice = JSON.parse(await dispatchAdviseTool({ slug }, cwd));
-    assert.equal(advice.forge, "azdo");
+    assert.equal((await json("json")).forge, "azdo");
     const { trackerPath } = await json("init_tracker_docs");
     const tracker = readFileSync(trackerPath, "utf8");
     assert.match(tracker, /--target-branch <lower-branch>/);

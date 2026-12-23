@@ -32,7 +32,7 @@ Call `open` with the title and tickets together. Keel saves the user's own words
 
 Prefer the fewest tickets that can be reviewed alone. Choose the split with [PR strategies](references/pr-strategies.md). Add a dependency only when one ticket needs another's code. Two workers cost more than one, so split for speed or independence, not neatness.
 
-Mark tickets local only when the user does not want anything pushed. Name a risk on a ticket only if you can point at it in this work. Then `keel_advise_skills` can suggest a method.
+Mark tickets local only when the user does not want anything pushed.
 
 **Done when:** every ticket has an outcome, files and a way to prove it that suits this project.
 

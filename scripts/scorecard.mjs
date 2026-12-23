@@ -186,7 +186,7 @@ const REQUESTS = ["Add a session list to the sidebar", "Add a dark theme", "Make
 
 function guideSize(checkout) {
     const folder = join(checkout, "skills", "keel");
-    const files = [join(folder, "SKILL.md"), ...["execute-and-ship.md", "delivery.md", "recovery.md", "pr-strategies.md"].map(name => join(folder, "references", name))];
+    const files = [join(folder, "SKILL.md"), ...["execute-and-ship.md", "delivery.md", "recovery.md", "proof.md", "pr-strategies.md"].map(name => join(folder, "references", name))];
     return files.filter(existsSync).reduce((sum, file) => sum + readFileSync(file, "utf8").replaceAll("\r\n", "\n").length, 0);
 }
 
@@ -204,7 +204,9 @@ async function score(checkout) {
         const ctx = lab(checkout);
         try { report.traps[name] = run(ctx, steps) === "complete" ? "fooled" : "caught"; } finally { ctx.close(); }
     }
-    const { adviseSkills } = await import(pathToFileURL(join(checkout, "extensions", "keel", "lib", "advisor.mjs")));
+    // Versions without an advisor suggest nothing.
+    const advisor = join(checkout, "extensions", "keel", "lib", "advisor.mjs");
+    const { adviseSkills } = existsSync(advisor) ? await import(pathToFileURL(advisor)) : { adviseSkills: () => ({ specPhase: [], ticketPhase: [] }) };
     const suggested = REQUESTS.map(description => {
         const plan = adviseSkills({ description, capabilities: { companionSkills: true, createSession: true } });
         return plan.specPhase.length + plan.ticketPhase.length;

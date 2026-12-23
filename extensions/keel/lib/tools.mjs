@@ -1,12 +1,9 @@
 import manifest from "../extension.json" with { type: "json" };
-import { adviseSkills } from "./advisor.mjs";
 import { auditCarve, buildCarveInventory, getCarveStatus, saveCarvePlan } from "./carve.mjs";
 import { runDoctor } from "./doctor.mjs";
 import { discoverCompanions } from "./discovery.mjs";
-import { detectForge } from "./forge.mjs";
 import { loadedAdapter } from "./provenance.mjs";
 import {
-    formatAdvisorReport,
     formatCarveStatus,
     formatDoctorReport,
     formatReconcileReport,
@@ -23,7 +20,6 @@ import {
     initTrackerAndDomainDocs,
     listWorkstreams,
     openWorkstream,
-    readDefaults,
     reconcileWorkstream,
     recordDecision,
     recordFact,
@@ -45,9 +41,9 @@ import {
 import { beginSlice, ownFiles, startWorker } from "./flow.mjs";
 import { auditWorktrees, ensureWorktree, listWorktrees, removeWorktree } from "./worktree.mjs";
 
-// Plugin discovery starts two processes, so only look when a ticket names a skill or risk.
+// Plugin discovery starts two processes, so only look when a ticket names a skill.
 async function inventoryFor(slices, cwd) {
-    return Array.isArray(slices) && slices.some(s => s.recommendedSkills?.length || s.signals?.length)
+    return Array.isArray(slices) && slices.some(s => s.recommendedSkills?.length)
         ? discoverCompanions(cwd) : undefined;
 }
 
@@ -257,56 +253,6 @@ export async function dispatchWorkstreamTool(args = {}, cwd = process.cwd(), ada
     }
 }
 
-async function resolveAdviseSource(args = {}, cwd = process.cwd()) {
-    const explicitDescription = typeof args.description === "string" ? args.description.trim() : "";
-    const ws = args.slug || !explicitDescription ? await getWorkstream({ cwd, slug: args.slug }) : null;
-
-    if (!explicitDescription && !ws) {
-        throw new Error(
-            "No description provided and no active workstream found. Pass a description or open a workstream first.",
-        );
-    }
-
-    const signals = Array.isArray(args.signals) ? [...args.signals] : [];
-    const hasOpenProductQuestion = (ws?.openQuestions || []).some(
-        (q) => q.status === "open" && q.kind === "product",
-    );
-    if (hasOpenProductQuestion && !signals.includes("ambiguous-product")) {
-        signals.push("ambiguous-product");
-    }
-
-    const policy = ws?.strategy ?? readDefaults();
-    return {
-        signals,
-        workstream: ws?.slug,
-        profile: args.profile ?? policy.profile,
-        learn: args.learn ?? policy.learn,
-    };
-}
-
-export async function dispatchAdviseTool(args = {}, cwd = process.cwd()) {
-    const [forgeInfo, source] = await Promise.all([
-        detectForge(cwd),
-        resolveAdviseSource(args, cwd),
-    ]);
-    const options = {
-        signals: source.signals,
-        forge: forgeInfo.forge,
-        stage: args.stage || "both",
-        profile: source.profile,
-        learn: source.learn,
-        capabilities: args.capabilities,
-    };
-    const baseline = adviseSkills(options);
-    const baseReport = baseline.direct || args.capabilities?.companionSkills === false
-        ? baseline
-        : adviseSkills({ ...options, inventory: await discoverCompanions(cwd) });
-    const report = source.workstream
-        ? { workstream: source.workstream, ...baseReport }
-        : baseReport;
-    return args.format === "text" ? formatAdvisorReport(report) : JSON.stringify(report, null, 2);
-}
-
 export async function dispatchWorktreeTool(args = {}, cwd = process.cwd()) {
     const action = args.action || "list";
     switch (action) {
@@ -417,7 +363,6 @@ export async function dispatchCarveTool(args = {}, cwd = process.cwd()) {
 export function createKeelTools(getCwd = () => process.cwd(), { userMessages } = {}) {
     const dispatchByName = {
         keel_workstream: (args) => dispatchWorkstreamTool(args, getCwd(), loadedAdapter("extension", dispatchWorkstreamTool), userMessages),
-        keel_advise_skills: (args) => dispatchAdviseTool(args, getCwd()),
         keel_worktree: (args) => dispatchWorktreeTool(args, getCwd()),
         keel_carve: (args) => dispatchCarveTool(args, getCwd()),
     };

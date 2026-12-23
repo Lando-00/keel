@@ -53,7 +53,6 @@ export const SCENARIOS = {
             "keel-entry",
             "grill-docs-auto",
             "taste-gate",
-            "skill-advisor-spec",
             "spec-tickets-out",
             "strat-tracer",
             "atomic-claim",
@@ -116,7 +115,6 @@ export const SCENARIOS = {
             "keel-entry",
             "grill-docs-auto",
             "taste-gate",
-            "skill-advisor-spec",
             "spec-tickets-out",
             "strat-tracer",
             "atomic-claim",
@@ -244,23 +242,6 @@ export const NODES = [
     },
 
     {
-        id: "skill-advisor-spec",
-        col: 2,
-        row: 0.25,
-        plugin: "keel",
-        invocation: "Agent tool. Ask Copilot which approach fits your goal.",
-        command: "keel_advise_skills(signals)",
-        title: "Choose a method",
-        short: "Compare available skills and see why others were skipped",
-        whatItDoes:
-            "Evaluates risk signals and resolves `{gates, workerMode, teachMode, unavailable}` from actual host capabilities: `quick` (small regression), `standard` (default review), `full` (extended risk gates), `explore` (findings only, no dispatch), and `learn` (standard + opt-in teaching). Explicit `learn: true` also opts in on other profiles.",
-        whenToUse: "Automatically during `/keel` planning, or anytime you ask Copilot how to approach a goal.",
-        whenToSkip: "Never skip before locking a multi-ticket plan.",
-        artifacts: ["Resolved profile policy (`workerMode`, `teachMode`, `gates`) + `recommendedSkills[]`"],
-        gotchas:
-            "Every delivery requires file fences, atomic claims, SHA-bound verdicts and review. Use App sessions or CLI worktrees with task workers. If neither is available, hand off a manual packet.",
-    },
-    {
         id: "spec-tickets-out",
         col: 2,
         row: 1.55,
@@ -287,7 +268,7 @@ export const NODES = [
         title: "Multi-Model Architect & Interrogate",
         short: "Races >=2 competing module designs & red-teams contested specs",
         whatItDoes:
-            "Triggered when `keel_advise_skills` detects cross-cutting boundaries, concurrency, or security: sketches deep interfaces (`codebase-design` + `architect`/`arena`) and tries to break them (`interrogate`).",
+            "For cross-cutting boundaries, concurrency or security: sketches deep interfaces (`codebase-design` + `architect`/`arena`) and tries to break them (`interrogate`).",
         whenToUse: "Non-trivial module boundaries, state machines, concurrency, and security/auth specs.",
         whenToSkip: "Routine CRUD slices inside existing clean seams.",
         artifacts: ["Agreed module test seams (`agreedSeams`) + synthesized interface contract"],
@@ -573,9 +554,8 @@ export const PIPELINE_EDGES = [
     { from: "keel-entry", to: "diagnose-bug", label: "quick bug" },
 
     { from: "grill-docs-auto", to: "taste-gate", label: "taste choices" },
-    { from: "taste-gate", to: "skill-advisor-spec", label: "aligned" },
+    { from: "taste-gate", to: "spec-tickets-out", label: "aligned" },
     { from: "taste-gate", to: "architect-arena", label: "if complex" },
-    { from: "skill-advisor-spec", to: "spec-tickets-out", label: "profile & policy" },
     { from: "architect-arena", to: "spec-tickets-out", label: "seams set" },
     { from: "diagnose-bug", to: "spec-tickets-out", label: "quick fence" },
 

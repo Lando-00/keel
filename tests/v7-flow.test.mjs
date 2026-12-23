@@ -4,7 +4,6 @@ import { spawnSync } from "node:child_process";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { adviseSkills } from "../extensions/keel/lib/advisor.mjs";
 import { assertCheckOnly, runCheck, showCommand, splitCommand } from "../extensions/keel/lib/checks.mjs";
 import { humanMessages, mergeRequest } from "../extensions/keel/lib/request.mjs";
 import { resolveGoal } from "../extensions/keel/lib/store.mjs";
@@ -176,17 +175,6 @@ test("tickets state each fact once and never contradict the delivery rule", t =>
     assert.equal(count("Make a new."), 1);
     assert.equal(count("You own: a.txt"), 1);
     assert.doesNotMatch(ticket, /skills|do not edit any file/i);
-});
-
-test("the advisor adds skills only for named risks", () => {
-    for (const description of ["Add a session list to the sidebar", "Add a dark theme"]) {
-        const plan = adviseSkills({ description });
-        assert.deepEqual([...plan.specPhase, ...plan.ticketPhase], []);
-        assert.equal(plan.direct, true);
-    }
-    const named = adviseSkills({ signals: ["bug", "performance", "concurrency", "wide-refactor"] });
-    assert.equal(named.ticketPhase.length, 2);
-    assert.throws(() => adviseSkills({ signals: ["scary"] }), /Unknown risk 'scary'. Use:/);
 });
 
 test("mistakes say how to recover", t => {

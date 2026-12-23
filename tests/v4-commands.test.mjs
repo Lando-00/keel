@@ -6,7 +6,6 @@ import { join } from "node:path";
 import test from "node:test";
 import { claimSlice, getWorkstream, openWorkstream, recordQuestion, recordWorkerEvidence, setPrStrategy } from "../extensions/keel/lib/store.mjs";
 import { runWorkflowCommand } from "../extensions/keel/lib/workflow-commands.mjs";
-import { dispatchAdviseTool } from "../extensions/keel/lib/tools.mjs";
 
 const inventory = { plugins: [{ name: "pstack", installed: false }], skills: [], warnings: [] };
 
@@ -128,16 +127,6 @@ test("help saves only valid explicit defaults, for new workstreams only", async 
     assert.equal(strategy.learn, true);
     assert.deepEqual((await getWorkstream({ cwd, slug: original.slug })).strategy, original.strategy);
     assert.equal(messages.length, 0);
-});
-
-test("standalone typo advice avoids orchestration but an existing ticket keeps its checks", async t => {
-    const { cwd } = fixture(t);
-    const args = { description: "Fix typo in button label", format: "text" };
-    const direct = await dispatchAdviseTool(args, cwd);
-    assert.match(direct, /directly/);
-    assert.doesNotMatch(direct, /Gates:|PR strategy|claim/);
-    const { slug } = await openWorkstream({ cwd, title: "Button label" });
-    assert.ok(JSON.parse(await dispatchAdviseTool({ slug }, cwd)).gates.includes("claim"));
 });
 
 test("resume reconciles the named workstream without switching selection or claiming work", async t => {

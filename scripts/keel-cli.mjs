@@ -5,7 +5,7 @@ import { parseArgs } from "node:util";
 import { checkWork, describeCheck, finishWork, ownFiles, proveWork, startTest, verifyTogether } from "../extensions/keel/lib/flow.mjs";
 import { loadedAdapter } from "../extensions/keel/lib/provenance.mjs";
 import {
-    dispatchAdviseTool, dispatchCarveTool, dispatchWorkstreamTool, dispatchWorktreeTool,
+    dispatchCarveTool, dispatchWorkstreamTool, dispatchWorktreeTool,
 } from "../extensions/keel/lib/tools.mjs";
 
 const USAGE = `Keel commands
@@ -18,7 +18,7 @@ const USAGE = `Keel commands
   done --summary <text> --review <text> [-- <command>]   Finish the ticket in this checkout
   verify [workstream]                              Run every ticket's checks on the combined work in this checkout
   workitem <action> [workstream] [--json <object>]  Any other workstream action
-  worktree | carve | advise | doctor`;
+  worktree | carve | doctor`;
 
 const options = {
     cwd: { type: "string" }, json: { type: "string" }, action: { type: "string", multiple: true },
@@ -119,9 +119,6 @@ async function main() {
     if (values.base) payload.baseRef = values.base;
     if (domain === "worktree" || domain === "wt") return dispatchWorktreeTool(payload, cwd);
     if (domain === "carve") return dispatchCarveTool(payload, cwd);
-    if (domain === "advise") {
-        return dispatchAdviseTool({ format: "text", ...payload, description: positionals.slice(1).join(" ").trim() || payload.description || undefined }, cwd);
-    }
     throw new Error(`Unknown command '${domain}'.\n${USAGE}`);
 }
 

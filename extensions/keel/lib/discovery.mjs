@@ -94,3 +94,34 @@ export async function discoverCompanions(cwd = process.cwd(), run = runCommand, 
     }
     return { plugins, skills: [...skills.values()], warnings: [...warnings] };
 }
+
+function unavailableReason(inventory, id) {
+    if (inventory === undefined) return;
+    const [source] = id.split(":");
+    const plugin = inventory.plugins.find(item => item.name === source);
+    if (!plugin || plugin.installed === false) return "plugin not installed";
+    if (plugin.installed == null || plugin.enabled == null) return "plugin status unknown";
+    if (!plugin.enabled) return "plugin disabled";
+    const skill = inventory.skills.find(item => item.id === id);
+    if (!skill) return "skill missing";
+    if (!skill.enabled) return "skill disabled";
+    if (skill.userOnly == null) return "unknown invocation policy";
+    if (skill.userOnly) return "user-only";
+}
+
+/** Checks skills a plan names, so a worker is never sent to one it cannot use. */
+export function eligibleRecommendations(ids, inventory) {
+    if (!inventory) return [...ids];
+    const selected = new Set();
+    for (const id of ids) {
+        const matches = inventory.skills.filter(s => s.id === id || s.id.endsWith(`:${id}`));
+        if (matches.length !== 1) {
+            throw new Error(`Skill '${id}' is ${matches.length ? "ambiguous" : "missing"}. Use an available qualified skill or omit recommendations.`);
+        }
+        const qualified = matches[0].id;
+        const reason = unavailableReason(inventory, qualified);
+        if (reason) throw new Error(`Cannot assign '${qualified}': ${reason}.`);
+        selected.add(qualified);
+    }
+    return [...selected];
+}

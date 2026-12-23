@@ -365,7 +365,7 @@
                   "items": {
                     "type": "string"
                   },
-                  "description": "Optional companion IDs such as pstack:tdd. Omit for ordinary work."
+                  "description": "Installed skills this ticket should use, when the user or the work calls for one. Omit for ordinary work."
                 },
                 "verificationCmds": {
                   "type": "array",
@@ -373,13 +373,6 @@
                     "type": "string"
                   },
                   "description": "Exact commands that prove this ticket, one per entry. Keel runs these. Choose ones that fail without the change."
-                },
-                "signals": {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  },
-                  "description": "Real risks in this ticket, using keel_advise_skills names. Omit for ordinary work."
                 },
                 "prove": {
                   "type": "array",
@@ -703,98 +696,6 @@
         "required": [
           "action"
         ]
-      }
-    },
-    {
-      "name": "keel_advise_skills",
-      "description": "Suggest at most two methods for risks you name in `signals`. Without a real risk, skip this tool.",
-      "defer": "auto",
-      "exposure": "automatic",
-      "idempotent": true,
-      "parameters": {
-        "type": "object",
-        "properties": {
-          "slug": {
-            "type": "string",
-            "description": "Optional workstream slug (defaults to active workstream when description is omitted)."
-          },
-          "profile": {
-            "type": "string",
-            "enum": [
-              "quick",
-              "standard",
-              "full",
-              "explore",
-              "learn"
-            ]
-          },
-          "learn": {
-            "type": "boolean"
-          },
-          "capabilities": {
-            "type": "object",
-            "properties": {
-              "createSession": {
-                "type": "boolean"
-              },
-              "taskWorkers": {
-                "type": "boolean"
-              },
-              "canvases": {
-                "type": "boolean"
-              },
-              "porthole": {
-                "type": "boolean"
-              },
-              "companionSkills": {
-                "type": "boolean",
-                "description": "Whether companion skill plugins are available."
-              }
-            }
-          },
-          "description": {
-            "type": "string",
-            "description": "Optional summary of the feature, spec, bug, or ticket (defaults to active workstream when omitted)."
-          },
-          "signals": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "enum": [
-                "ambiguous-product",
-                "unfamiliar-codebase",
-                "schema-or-api",
-                "architecture-boundary",
-                "concurrency",
-                "performance",
-                "security-or-auth",
-                "bug",
-                "ui",
-                "wide-refactor",
-                "external-api",
-                "prototype-spike"
-              ]
-            },
-            "description": "Risks you can point at in this work."
-          },
-          "stage": {
-            "type": "string",
-            "enum": [
-              "spec",
-              "ticket",
-              "both"
-            ],
-            "description": "Whether advising Spec Creation, Ticket Execution, or both (default 'both')."
-          },
-          "format": {
-            "type": "string",
-            "enum": [
-              "text",
-              "json"
-            ],
-            "description": "Output format (default 'json')."
-          }
-        }
       }
     },
     {

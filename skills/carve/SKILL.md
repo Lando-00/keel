@@ -9,7 +9,7 @@ metadata:
 
 # Carve
 
-Load `keel_carve`, `keel_workstream`, `keel_advise_skills`, and `keel_worktree` via `tool_search_tool`. Consult [`references/carve-playbook.md`](references/carve-playbook.md) for split-hunk, bridge-shim, and rewrite patterns.
+Load `keel_carve`, `keel_workstream` and `keel_worktree` via `tool_search_tool`. Consult [`references/carve-playbook.md`](references/carve-playbook.md) for split-hunk, bridge-shim, and rewrite patterns.
 
 ## Step 1: Pin & Inventory Spike
 

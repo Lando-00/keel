@@ -15,7 +15,7 @@ import { homedir, hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
-import { adviseSkills, eligibleRecommendations } from "./advisor.mjs";
+import { eligibleRecommendations } from "./discovery.mjs";
 import { assertCheckOnly, plannedChecks, trimRuns } from "./checks.mjs";
 import { assertValidGitRef, assertValidSlug, canonicalComparePath, isValidGitOid, isValidSlug, runCommand } from "./command.mjs";
 import { auditFence, ownershipDelta, validateDispatchPolicy, validateParallelFileFencing } from "./fencing.mjs";
@@ -1027,10 +1027,6 @@ export async function setPrStrategy({
             const nextSlices =
                 slices !== undefined
                     ? slices.map((s) => {
-                          const risks = Array.isArray(s.signals) ? s.signals : [];
-                          const autoSkills = risks.length
-                              ? adviseSkills({ signals: risks, stage: "ticket", inventory }).ticketPhase.map(item => item.skill)
-                              : [];
                           return {
                               ...s,
                               sliceId: s.sliceId,
@@ -1054,7 +1050,7 @@ export async function setPrStrategy({
                                   Array.isArray(s.recommendedSkills) &&
                                   s.recommendedSkills.length > 0
                                       ? eligibleRecommendations(s.recommendedSkills, inventory)
-                                      : autoSkills,
+                                      : [],
                               maxFixRounds: adaptive ? null : s.maxFixRounds ?? null,
                               verificationCmds: Array.isArray(s.verificationCmds)
                                   ? [...s.verificationCmds]

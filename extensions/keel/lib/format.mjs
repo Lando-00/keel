@@ -180,15 +180,3 @@ export function formatDoctorReport(report) {
     }
     return lines.join("\n");
 }
-
-export function formatAdvisorReport(report) {
-    const lines = [`Plan: ${report.suggestedStrategy}${report.workstream ? ` for ${report.workstream}` : ""}`];
-    const risks = report.detectedSignals.join(", ");
-    if (risks) lines.push(`Risks: ${risks}`);
-    for (const item of report.specPhase) lines.push(`Before planning: ${item.skill}. ${item.why}`);
-    for (const item of report.ticketPhase) lines.push(`While building: ${item.skill}. ${item.why}`);
-    for (const item of report.optInHeavyGates) lines.push(`Optional: ${item.skill}. ${item.when}. Cost: ${item.cost}`);
-    for (const item of report.skippedMethods) lines.push(`Unavailable: ${item.skill} (${item.why})`);
-    for (const note of [...report.notes, ...report.warnings]) lines.push(note);
-    return lines.join("\n");
-}

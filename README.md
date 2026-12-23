@@ -89,7 +89,7 @@ After installing Keel, start a new session. `/keel-help --print` shows the comma
 
 `/keel-help defaults standard adaptive off` saves a profile, adaptive parallelism and Learn choice under `COPILOT_HOME/keel/defaults.json` (normally `~/.copilot/keel/defaults.json`). Replace `adaptive` with a number to set an explicit worker limit for new runs. Use `on` for teaching. The `learn` profile requires `on`.
 
-The advisor checks local plugin and skill inventory on demand. A missing companion is not a reason to drop a required check. Confirm suggestions against skills available in the current session. User-only commands such as `/mattpocock-skills:teach` remain manual.
+User-only commands such as `/mattpocock-skills:teach` remain manual.
 
 Keel starts no background process until you use it.
 
@@ -113,7 +113,7 @@ Ask Copilot to "set up Azure DevOps for Keel". It detects the organization, writ
 
 ## Optional companions
 
-Keel works alone. When you name a real risk, it can suggest a method from [Matt Pocock's skills](https://github.com/mattpocock/skills) or [pstack](https://github.com/michael-denyer/pstack-claude). [Porthole](https://github.com/Lando-00/porthole) adds VS Code walkthroughs.
+Keel works alone and does not choose skills for you. Copilot already sees [Matt Pocock's skills](https://github.com/mattpocock/skills) and [pstack](https://github.com/michael-denyer/pstack-claude) if you install them, and you can ask for one by name. [Porthole](https://github.com/Lando-00/porthole) adds VS Code walkthroughs.
 
 ## Is it actually better?
 
