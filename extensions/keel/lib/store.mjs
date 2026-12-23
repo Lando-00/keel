@@ -16,7 +16,7 @@ import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 import { eligibleRecommendations } from "./discovery.mjs";
-import { assertCheckOnly, plannedChecks, trimRuns } from "./checks.mjs";
+import { assertCheckOnly, plannedChecks, showCommand, trimRuns } from "./checks.mjs";
 import { assertValidGitRef, assertValidSlug, canonicalComparePath, isValidGitOid, isValidSlug, runCommand } from "./command.mjs";
 import { auditFence, ownershipDelta, validateDispatchPolicy, validateParallelFileFencing } from "./fencing.mjs";
 import { assertScopedFiles, checkWorker, inspectLaunch, observeRemoteTip, reservedCheckout } from "./preflight.mjs";
@@ -26,7 +26,7 @@ import { computeFrontier, resolveSliceBase, validateSliceGraph } from "./frontie
 import { resolveRunPolicy } from "./run-policy.mjs";
 import { planResume, renderResume } from "./recovery-plan.mjs";
 import { auditCompletion } from "./completion.mjs";
-import { checkSource, combinedPlan, editedInMerge, finishLocal, localBase, missingFrom, observeLocal, recordRetry } from "./local-delivery.mjs";
+import { checkSource, combinedPlan, editedInMerge, finishLocal, localBase, missingFrom, needsRecheck, observeLocal, recheckLocal, recordRetry } from "./local-delivery.mjs";
 import { untestedInCommit, fingerprintLocal } from "./evidence.mjs";
 import { hashEvidence, normalizeTests, relaxations, stillOpen, unproven } from "./proof.mjs";
 import { mergeRequest, redact } from "./request.mjs";
@@ -1344,6 +1344,37 @@ export function recordCheckRun({ cwd = process.cwd(), run, log, ...target }) {
         const receipt = `receipts/${target.sliceId}-${next.revision}.log`;
         atomicWriteText(join(dir, receipt), redact(log));
         next.runs = trimRuns(slice, [...next.runs ?? [], { ...run, attemptId: target.attemptId, at: now, receipt }]);
+    });
+}
+
+/** Finished tickets that only a fresh check on the base branch can vouch for, and whether this commit is the tip of that branch. */
+export async function ticketsToRecheck({ cwd = process.cwd(), ws, headSha }) {
+    const live = await observeLiveGit(cwd, ws);
+    const slices = (ws.strategy?.slices ?? []).filter(({ sliceId }) => needsRecheck(ws.sliceRecords[sliceId], live.slices[sliceId]));
+    return { slices, atTip: live.baseSha === headSha };
+}
+
+/** Saves a recheck made on the base branch. Returns the tickets whose files never changed, which stay open. */
+export async function recordRecheck({ cwd = process.cwd(), checkout, slug, sliceIds, headSha, review, runs }) {
+    const { root } = await resolveStoreRoot(cwd, { create: false });
+    const dir = workstreamDir(root, slug);
+    return withFileLock(join(dir, "workstream.lock"), async () => {
+        const ws = loadMergedWorkstream(root, slug);
+        const saved = [];
+        for (const sliceId of sliceIds) {
+            const { slice, record } = sliceRecord(ws, sliceId);
+            const revision = record.revision + 1, now = new Date().toISOString(), seen = redact(review);
+            const mine = plannedChecks(slice).map(argv => runs.get(showCommand(argv)));
+            const log = redact([`Rechecked at ${headSha}`, `Seen: ${seen}`, ...mine.map(run => `\nCommand: ${showCommand(run.argv)}\nExit code: ${run.exitCode}\n${run.output}`)].join("\n"));
+            const path = `receipts/${sliceId}-${revision}.log`;
+            const done = await recheckLocal({ cwd: checkout, slice, record, headSha, review: seen, receipt: { evidencePath: path, evidenceDigest: hashEvidence(log) } });
+            if (!done) continue;
+            atomicWriteText(join(dir, path), log);
+            const added = mine.map(({ argv, exitCode, durationMs }) => ({ argv, exitCode, durationMs, digest: done.digest, planned: true, attemptId: done.attemptId, at: now, receipt: path }));
+            commitSlice(root, slug, normalizeRecord({ ...record, revision, localCompletion: done, runs: trimRuns(slice, [...record.runs ?? [], ...added]), updatedAt: now }));
+            saved.push(sliceId);
+        }
+        return sliceIds.filter(id => !saved.includes(id));
     });
 }
 

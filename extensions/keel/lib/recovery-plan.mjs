@@ -100,6 +100,7 @@ export function renderResume(snapshot) {
         const ids = gaps.map(g => line(g.sliceId ?? ws.slug));
         lines.push(`- ${line(reason)}: ${ids.join(", ")}`);
     }
+    for (const item of list(plan.nextSteps)) lines.push(`- ${line(item.sliceId)}: ${line(item.next)}`);
     const next = plan.nextActions[0];
     if (plan.nextActions.length > 1) lines.push(`- ${plan.nextActions.length - 1} other eligible claims. Recheck before claiming.`);
     const action = next ? `Next: begin ${line(next.sliceId)}. Start a worker only when it returns acquired: true.` :

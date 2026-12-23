@@ -6,6 +6,7 @@ import { missingChecks, showCommand } from "./checks.mjs";
 import { describeMissing, missingTests, unproven } from "./proof.mjs";
 import { changedObjects, commitHas, fingerprintLocal, formatHandoff, keptReceipt, localEvidence, localEvidenceStatus, ownedDigest, ownedDigestAt, reusableEvidence, retryDecision, treeFiles, untestedInCommit } from "./evidence.mjs";
 import { normalizeRecord, transition } from "./state-machine.mjs";
+import { keelCommand } from "./ticket.mjs";
 
 export function recordRetry(slice, record, request) {
     const { expectedRevision, attemptId, hypothesis, evidenceDigest } = request;
@@ -262,6 +263,32 @@ async function findDelivered(cwd, ws, slice, done, target) {
     return null;
 }
 
+/**
+ * Work finished before Keel saved which files it held, whose checkout is gone. Nothing recorded can show that it reached
+ * the base branch, so someone has to look, and its checks have to pass there. A renewed ticket goes the same way if its plan changes.
+ */
+export const needsRecheck = (record, observed) => record?.implementation === "done" && record.pr === "none" && !record.parked &&
+    Boolean(record.localCompletion) && (!record.localCompletion.files || record.localCompletion.rechecked) && observed?.localStatus === "stale" && !sameCheckout(record, observed);
+
+/** The result of a recheck on the base branch, or null when none of the ticket's files changed since it started. */
+export async function recheckLocal({ cwd, slice, record, headSha, review, receipt }) {
+    const { attemptId, baseSha, outcome, checks } = record.localCompletion;
+    const { digest, manifest } = await fingerprintLocal({ cwd, slice, baseSha });
+    const files = await changedObjects({ cwd, slice, manifest, baseSha });
+    if (!files.length) return null;
+    return { status: "current", attemptId, baseSha, digest, noPush: true, outcome, review, checks, files, headSha, rechecked: true,
+        owned: await ownedDigest({ cwd, slice, manifest }), checksSource: missingChecks(slice, [], digest).length ? "observed" : "reported",
+        evidenceRoot: "keel", ...receipt };
+}
+
+/** What to do about finished work that no longer counts. */
+function nextStep(ws, record, observed) {
+    if (record.implementation !== "done" || observed.localStatus !== "stale" || observed.evidenceProblem) return null;
+    if (sameCheckout(record, observed)) return `Run done again in ${observed.worktreePath}.`;
+    if (needsRecheck(record, observed)) return `Its checkout is gone. On an up-to-date ${ws.baseBranch}, check that its work is there, then run: ${keelCommand(`verify ${ws.slug} --review "<what you saw>"`)}`;
+    return `${ws.baseBranch} does not have its finished version. Merge it, or restore it there from the ticket's branch or history.`;
+}
+
 async function observeCompletion({ ws, slice, record, observed, storeDir, repo, target }) {
     const done = record.localCompletion;
     const stale = { localStatus: "stale" };
@@ -269,8 +296,10 @@ async function observeCompletion({ ws, slice, record, observed, storeDir, repo, 
     const landed = { localStatus: "current", localLanded: true, localReady: true, problems: [] };
     const land = async sha => await delivered(repo, ws, slice, done, sha, target) ? landed : stale;
     if (done.status !== "current") return stale;
-    if (unproven({ storeDir, slice, record, digest: done.digest, headSha: observed.headSha ?? done.headSha, commands: ["observed", "agent"].includes(done.checksSource) }).length) return stale;
+    if (unproven({ storeDir, slice, record, digest: done.digest, headSha: observed.headSha ?? done.headSha, commands: done.rechecked || ["observed", "agent"].includes(done.checksSource) }).length) return stale;
     if (!await keptReceipt(storeDir, done)) return stale;
+    // It was checked on the base branch itself, so its old branch no longer matters.
+    if (done.rechecked && repo && await descends(repo, done.headSha, target)) return landed;
     const head = observed.headSha;
     // The merged branch must hold exactly what was tested. Later commits on it were not.
     if (done.headSha && repo) {
@@ -355,6 +384,8 @@ export async function observeLocal(ws, observations, storeDir) {
         } catch (error) {
             Object.assign(observed, { localStatus: "stale", evidenceProblem: error.message });
         }
+        const step = nextStep(ws, record, observed);
+        if (step) observed.nextStep = step;
     }
     observations.untestedTogether = await untestedTogether(ws, observations);
     return observations;

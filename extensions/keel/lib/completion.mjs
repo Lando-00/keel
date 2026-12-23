@@ -74,16 +74,18 @@ function editing(rec) {
 
 export function auditCompletion(snapshot) {
     const { workstream: ws, observations, findings, frontier, policy } = snapshot ?? {};
-    const held = [], parked = [], evidenceGaps = [], nextActions = [], selfReported = [], agentTested = [], weakChecks = [], changedChecks = [];
+    const held = [], parked = [], evidenceGaps = [], nextActions = [], selfReported = [], agentTested = [], weakChecks = [], changedChecks = [], recheckedLater = [];
     const result = status => ({
         workstream: ws?.slug, status, humanOnly: status === "needs_input",
-        held, parked, evidenceGaps, nextActions, ...(selfReported.length ? { selfReported } : {}),
+        held, parked, evidenceGaps, nextActions, ...(nextSteps().length ? { nextSteps: nextSteps() } : {}), ...(recheckedLater.length ? { recheckedLater } : {}), ...(selfReported.length ? { selfReported } : {}),
         ...(agentTested.length ? { agentTested } : {}), ...(weakChecks.length ? { weakChecks } : {}), ...(changedChecks.length ? { changedChecks } : {}),
         ...(status === "complete" && observations.untestedTogether?.length ? { untestedTogether: observations.untestedTogether } : {}), 
         ...(status === "complete" && !observations.untestedTogether?.length && ws.together?.agentTests?.length
             ? ws.together.review ? { repeatedTogether: ws.together.review } : { notRepeatedTogether: ws.together.agentTests } : {}),
         ...(ws?.strategy?.relaxed?.length ? { relaxed: ws.strategy.relaxed } : {}),
     });
+    const nextSteps = () => [...new Set(evidenceGaps.map(item => item.sliceId))].filter(id => observations?.slices?.[id]?.nextStep)
+        .map(sliceId => ({ sliceId, next: observations.slices[sliceId].nextStep }));
     const gap = (sliceId, reason) => evidenceGaps.push({ sliceId, reason });
     function inconsistent(reason, sliceId = null) {
         gap(sliceId, reason);
@@ -190,6 +192,7 @@ export function auditCompletion(snapshot) {
         else if (proven(slice, rec, fresh.get(id))) {
             verified.add(id);
             if ((rec.localCompletion?.checksSource ?? rec.checks?.source) === "reported") selfReported.push(id);
+            if (rec.localCompletion?.rechecked) recheckedLater.push({ sliceId: id, commit: rec.localCompletion.headSha, saw: rec.localCompletion.review });
             const source = rec.localCompletion?.digest ?? rec.checks?.sourceDigest;
             for (const argv of plannedChecks(slice)) {
                 const run = rec.runs?.findLast(item => item.digest === source && showCommand(item.argv) === showCommand(argv));

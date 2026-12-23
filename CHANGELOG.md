@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.1
+
+- `verify` can renew a ticket that an older Keel finished when its checkout is gone. Run it on an up-to-date base branch with `--review "<what you saw>"`. It runs that ticket's checks there, and refuses if none of the ticket's files changed since it started. Before, such a ticket waited forever.
+- The audit says what to do next about finished work that no longer counts, and lists tickets renewed this way under `recheckedLater`.
+- The glossary says ticket, as the rest of Keel does.
+
 ## 0.7.0
 
 **Finishing work**

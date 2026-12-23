@@ -5,36 +5,36 @@ Keel coordinates changes that several workers can deliver and reviewers can asse
 ## Language
 
 **Workstream**:
-One delivery goal and the **Slices** needed to reach it.
+One delivery goal and the **Tickets** needed to reach it.
 
-**Slice**:
+**Ticket**:
 A unit of work with a defined scope and exit condition. It targets one pull request unless the user requests **Local completion**.
-_Avoid_: Ticket when referring to the work rather than its tracker entry.
+_Avoid_: Slice, except in saved records and tool fields such as `sliceId`. Call an entry in a tracker an issue.
 
 **File fence**:
-The complete set of files a **Slice** may change, including tests.
+The complete set of files a **Ticket** may change, including tests.
 
 **Workstream base**:
 The branch that ultimately receives the **Workstream** changes.
 
-**Slice base**:
-The branch and revision that supply a **Slice** with its prerequisites.
+**Ticket base**:
+The branch and revision that supply a **Ticket** with its prerequisites.
 
 **Ready frontier**:
-The **Slices** whose prerequisites are available on a known **Slice base** and that can compete for a **Claim**.
+The **Tickets** whose prerequisites are available on a known **Ticket base** and that can compete for a **Claim**.
 _Avoid_: Running queue.
 
 **Claim**:
-The exclusive reservation of a **Slice** and its required resources for one **Attempt**.
+The exclusive reservation of a **Ticket** and its required resources for one **Attempt**.
 
 **Attempt**:
-One worker's assignment to a **Slice**, including any recovery of that same assignment after an interruption.
+One worker's assignment to a **Ticket**, including any recovery of that same assignment after an interruption.
 
 **Evidence owner**:
-The worker responsible for collecting and reporting a **Slice**'s check results. A required independent review remains separate.
+The worker responsible for collecting and reporting a **Ticket**'s check results. A required independent review remains separate.
 
 **Local completion**:
-Acceptance of a **Slice** in the tested checkout without publication. It gives no **Verdict** for a pull request. Another local **Slice** may build on it once it is committed.
+Acceptance of a **Ticket** in the tested checkout without publication. It gives no **Verdict** for a pull request. Another local **Ticket** may build on it once it is committed.
 
 **Observed check**:
 A check that Keel ran itself, tied to the exact files it ran against.
@@ -45,13 +45,13 @@ A result that needed judgement, reported by an agent with evidence and tied to t
 _Avoid_: Observed check. Keel did not see this result.
 
 **Verdict**:
-The result of checking a **Slice** against its exit condition and **File fence** at a specific **Slice base** and head revision.
+The result of checking a **Ticket** against its exit condition and **File fence** at a specific **Ticket base** and head revision.
 _Avoid_: Pull request status.
 
 **Reconciliation**:
 Comparison of the recorded **Workstream** with observable work to determine what can safely resume.
 
-**Parked slice**:
+**Parked ticket**:
 Work set aside with a reason, an owner and a condition for continuing. Parking does not prove that a worker stopped.
 
 **Completion audit**:
