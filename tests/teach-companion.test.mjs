@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -16,25 +16,9 @@ import {
     setPrStrategy,
     updateSliceStatus,
 } from "../extensions/keel/lib/store.mjs";
-import { dispatchWorkstreamTool, runTeachCommand } from "../extensions/keel/lib/tools.mjs";
+import { dispatchWorkstreamTool } from "../extensions/keel/lib/tools.mjs";
 
 const cli = fileURLToPath(new URL("../scripts/keel-cli.mjs", import.meta.url));
-const manifestPath = fileURLToPath(new URL("../extensions/keel/extension.json", import.meta.url));
-
-function createFakeSession() {
-    const sent = [];
-    const logs = [];
-    return {
-        sent,
-        logs,
-        async send(payload) {
-            sent.push(payload);
-        },
-        async log(message, options) {
-            logs.push({ message, options });
-        },
-    };
-}
 
 function initGitRepo(dir) {
     mkdirSync(dir, { recursive: true });
@@ -48,24 +32,6 @@ function initGitRepo(dir) {
     git("commit", "-m", "chore: initial");
     return git;
 }
-
-test("runTeachCommand loads Keel teach-me via session.send with or without a question", async () => {
-    const withQuestion = createFakeSession();
-    const res1 = await runTeachCommand(withQuestion, "Why does the second worker have to wait?");
-    assert.deepEqual(res1, { mode: "send", question: "Why does the second worker have to wait?" });
-    assert.equal(withQuestion.logs.length, 1);
-    assert.equal(withQuestion.logs[0].options?.ephemeral, true);
-    assert.equal(withQuestion.sent.length, 1);
-    assert.match(withQuestion.sent[0].prompt, /keel:teach-me/);
-    assert.match(withQuestion.sent[0].prompt, /Why does the second worker have to wait\?/);
-
-    const empty = createFakeSession();
-    const res2 = await runTeachCommand(empty, "   ");
-    assert.deepEqual(res2, { mode: "send", question: null });
-    assert.equal(empty.sent.length, 1);
-    assert.match(empty.sent[0].prompt, /keel:teach-me/);
-    assert.match(empty.sent[0].prompt, /No specific question was passed/i);
-});
 
 test("Teach packet is unified across store, tool, and CLI paths with full context and teach-in-place guard", async (t) => {
     const sandbox = mkdtempSync(join(tmpdir(), "keel-teach-packet-"));
@@ -218,11 +184,4 @@ test("Teach packet is unified across store, tool, and CLI paths with full contex
     const jsonState = JSON.parse(await dispatchWorkstreamTool({ action: "json", slug: ws.slug }, repoDir));
     assert.equal(jsonState.learnSessionId, "learn-session-02");
     assert.equal(jsonState.learnLaunchId, undefined);
-});
-
-test("extension.json registers bare keel-teach command without changing teach-me skill", () => {
-    const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
-    const teachCmd = (manifest.commands || []).find((c) => c.name === "keel-teach");
-    assert.ok(teachCmd, "extension.json must declare bare 'keel-teach' command");
-    assert.match(teachCmd.description, /\/keel-teach/);
 });

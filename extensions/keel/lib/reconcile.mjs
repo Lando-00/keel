@@ -53,7 +53,8 @@ function byPath(a, b) {
     return a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
 }
 
-export async function observeGit({ cwd = process.cwd(), ws }) {
+/** `claimed` lists checkouts and branches that belong to other workstreams in this repository. */
+export async function observeGit({ cwd = process.cwd(), ws, claimed = [] }) {
     const topology = await resolveRepoTopology(cwd);
     if (!topology.isGitRepo) throw new Error(topology.error);
     const trees = topology.worktrees.filter((tree) => !tree.bare);
@@ -105,12 +106,25 @@ export async function observeGit({ cwd = process.cwd(), ws }) {
             problems,
         };
     }
+    // A retired attempt's checkout is known work kept for reference, not an orphan.
+    for (const rec of Object.values(ws.sliceRecords ?? {})) {
+        for (const attempt of [rec?.attempt, ...(rec?.previousAttempts ?? [])]) {
+            const kept = attempt?.left && (trees.find(tree => tree.branch && tree.branch === attempt.left.branch) ??
+                byCheckout.get(canonicalComparePath(attempt.left.worktreePath)));
+            if (kept) matched.add(kept);
+        }
+    }
+    const others = new Set(claimed.filter(Boolean));
     const unmatchedWorktrees = [];
     for (const tree of trees) {
+        if (others.has(tree.branch) || others.has(canonicalComparePath(tree.path))) continue;
         if (tree.path === topology.mainRepoRoot || matched.has(tree) || !tree.branch?.startsWith("keel/")) continue;
         const problems = [];
         const dirty = await inspectTree(tree, problems);
-        unmatchedWorktrees.push({ path: tree.path, branch: tree.branch, headSha: tree.head, dirty, problems });
+        // A crash can leave a checkout nobody used. It holds no work, so it needs no attention.
+        const empty = dirty === false && !problems.length && Boolean(baseSha) &&
+            (await git(cwd, "merge-base", "--is-ancestor", tree.head, baseSha)).ok;
+        unmatchedWorktrees.push({ path: tree.path, branch: tree.branch, headSha: tree.head, dirty, problems, ...(empty ? { empty } : {}) });
     }
     return { baseSha, slices, unmatchedWorktrees: unmatchedWorktrees.sort(byPath) };
 }
@@ -264,6 +278,9 @@ export function reconcile(ws, observations, externalObservations = {}, runtime) 
         if (obs.evidenceProblem) {
             add("evidence_unreadable", null, obs.evidenceProblem, `Inspect local evidence: ${obs.evidenceProblem}`);
         }
+        if (obs.checksOutdated) {
+            add("checks_outdated", "passed", obs.checksOutdated, "Run the planned checks again in the ticket's checkout, then finish it with done.");
+        }
         if (rec.localCompletion?.status === "current" && obs.localStatus === "stale") {
             add("local_drift", "current", "stale", "Recheck the checkout, local source and receipt. Do not redispatch.");
         }
@@ -275,10 +292,10 @@ export function reconcile(ws, observations, externalObservations = {}, runtime) 
         }
     }
     const candidates = (observations.unmatchedWorktrees ?? []).filter((wt) => wt.branch?.startsWith("keel/"));
-    for (const { path, branch, headSha, dirty } of candidates.sort(byPath)) {
+    for (const { path, branch, headSha, dirty, empty } of candidates.sort(byPath)) {
         findings.push({
             sliceId: null, code: "orphan_worktree", recorded: null,
-            observed: { path, branch, headSha: headSha ?? null, dirty: dirty ?? null },
+            observed: { path, branch, headSha: headSha ?? null, dirty: dirty ?? null, ...(empty ? { empty } : {}) },
             nextAction: "Inspect this unmatched Keel worktree and confirm ownership. Preserve its contents.",
         });
     }

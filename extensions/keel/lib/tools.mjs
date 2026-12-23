@@ -1,12 +1,9 @@
 import manifest from "../extension.json" with { type: "json" };
-import { adviseSkills } from "./advisor.mjs";
 import { auditCarve, buildCarveInventory, getCarveStatus, saveCarvePlan } from "./carve.mjs";
 import { runDoctor } from "./doctor.mjs";
 import { discoverCompanions } from "./discovery.mjs";
-import { detectForge } from "./forge.mjs";
 import { loadedAdapter } from "./provenance.mjs";
 import {
-    formatAdvisorReport,
     formatCarveStatus,
     formatDoctorReport,
     formatReconcileReport,
@@ -23,7 +20,6 @@ import {
     initTrackerAndDomainDocs,
     listWorkstreams,
     openWorkstream,
-    readDefaults,
     reconcileWorkstream,
     recordDecision,
     recordFact,
@@ -33,18 +29,39 @@ import {
     recordSpike,
     recordWorkerEvidence,
     releaseSlice,
+    rememberRequest,
     reserveLearnSession,
+    resolveGoal,
     resumeWorkstream,
     setPrStrategy,
+    similarUnfinished,
     switchWorkstream,
     updateSliceStatus,
 } from "./store.mjs";
+import { beginSlice, ownFiles, startWorker } from "./flow.mjs";
 import { auditWorktrees, ensureWorktree, listWorktrees, removeWorktree } from "./worktree.mjs";
 
-export async function dispatchWorkstreamTool(args = {}, cwd = process.cwd(), adapter) {
+// Plugin discovery starts two processes, so only look when a ticket names a skill.
+async function inventoryFor(slices, cwd) {
+    return Array.isArray(slices) && slices.some(s => s.recommendedSkills?.length)
+        ? discoverCompanions(cwd) : undefined;
+}
+
+export async function dispatchWorkstreamTool(args = {}, cwd = process.cwd(), adapter, userMessages) {
     const action = args.action || "status";
+    // Read the conversation before starting work, and save it once the plan exists.
+    const remember = async slug => {
+        const spoken = userMessages ? await userMessages().catch(() => []) : [];
+        // A chosen request replaces the chat so far. Later messages still follow it.
+        await rememberRequest({ cwd, slug, messages: args.request?.trim() ? [{ ...spoken.at(-1), text: args.request }] : spoken });
+    };
     switch (action) {
         case "open": {
+            const similar = args.slug || args.separate || !args.slices?.length ? [] : await similarUnfinished({ cwd, title: args.title, ref: args.ref });
+            if (similar.length) {
+                return JSON.stringify({ needsChoice: true, opened: false, choices: similar,
+                    message: "Unfinished work looks like the same goal. Resume it, unless the user wants a separate one. To start separately, open again with separate set to true and a different title." }, null, 2);
+            }
             const ws = await openWorkstream({
                 cwd,
                 slug: args.slug,
@@ -52,8 +69,27 @@ export async function dispatchWorkstreamTool(args = {}, cwd = process.cwd(), ada
                 ref: args.ref,
                 baseBranch: args.baseBranch,
             });
-            return formatWorkstreamSummary(ws);
+            await remember(ws.slug);
+            if (!args.slices?.length) return formatWorkstreamSummary(await getWorkstream({ cwd, slug: ws.slug }));
+            const { slug, title, ref, begin, ...plan } = args;
+            const planned = await setPrStrategy({
+                strategy: args.slices.length === 1 ? "single-surgical" : "tracer-slices", rationale: ws.title,
+                ...plan, slug: ws.slug, cwd, inventory: await inventoryFor(args.slices, cwd),
+            });
+            if (!begin) return formatWorkstreamSummary(planned);
+            return JSON.stringify(await beginSlice({ cwd, slug: ws.slug, checkout: args.checkout, adapter }), null, 2);
         }
+        case "begin":
+            if (userMessages) await remember(args.slug);
+            return JSON.stringify(await beginSlice({ cwd, slug: args.slug, sliceId: args.sliceId, checkout: args.checkout,
+                externalObservations: args.externalObservations, adapter }), null, 2);
+        case "start":
+            return startWorker({ cwd: args.worktreePath ?? cwd, attemptId: args.attemptId, sessionId: args.sessionId });
+        case "check":
+        case "test":
+        case "prove":
+        case "done":
+            throw new Error(`Run '${action}' from the ticket's checkout with the Keel command in the ticket, so your normal command approval applies.`);
         case "status": {
             const ws = await getWorkstream({ cwd, slug: args.slug });
             if (!ws?.strategy?.slices?.length) return formatWorkstreamSummary(ws);
@@ -112,10 +148,7 @@ export async function dispatchWorkstreamTool(args = {}, cwd = process.cwd(), ada
             return formatWorkstreamSummary(ws);
         }
         case "set_strategy": {
-            const inventory = Array.isArray(args.slices) && args.slices.length
-                ? await discoverCompanions(cwd)
-                : undefined;
-            const ws = await setPrStrategy({ ...args, cwd, inventory });
+            const ws = await setPrStrategy({ ...args, cwd, inventory: await inventoryFor(args.slices, cwd) });
             return formatWorkstreamSummary(ws);
         }
         case "frontier": {
@@ -135,6 +168,11 @@ export async function dispatchWorkstreamTool(args = {}, cwd = process.cwd(), ada
             return JSON.stringify(await recordSchedule({ ...args, cwd }), null, 2);
         case "audit":
         case "resume": {
+            if (action === "resume" && args.goal && !args.slug) {
+                const goal = await resolveGoal({ cwd, text: args.goal });
+                if (!goal.slug) return JSON.stringify({ needsChoice: true, choices: goal.choices }, null, 2);
+                args = { ...args, slug: goal.slug };
+            }
             const result = await resumeWorkstream({ ...args, action, cwd, adapter });
             if (args.format !== "text") return JSON.stringify(result, null, 2);
             if (result.brief) {
@@ -145,10 +183,18 @@ export async function dispatchWorkstreamTool(args = {}, cwd = process.cwd(), ada
                 ...result.evidenceGaps.map(gap => `${gap.sliceId ?? "workstream"}: ${gap.reason}`),
                 ...result.held.map(h => `${h.sliceId}: held (${h.deliveryStatus ?? "unknown"})`),
                 ...result.parked.map(p => `${p.sliceId}: parked (${p.reason})`),
+                ...(result.agentTested ?? []).map(item => `${item.sliceId}: ${item.test} was tested by ${item.by === "independent" ? `an independent agent (${item.tester})` : "the agent"}, not seen by Keel: ${item.actual}${item.linkOnly ? " (the evidence is only a link, which Keel did not open or keep)" : ""}`),
+                ...(result.notRepeatedTogether ? [`Tested by an agent before the work was combined, not since: ${result.notRepeatedTogether.join(", ")}`] : []),
+                ...(result.repeatedTogether ? [`An agent reports testing the combined work: ${result.repeatedTogether}`] : []),
+                ...(result.weakChecks ?? []).map(item => `${item.sliceId}: ${item.check} also passes without the change`),
+                ...(result.changedChecks ?? []).map(item => `${item.sliceId}: this ticket edited its own check (${item.files.join(", ")})`),
+                ...(result.untestedTogether ? [`Each passed alone, but not together: ${result.untestedTogether.join(", ")}`] : []),
+                ...(result.relaxed ?? []).map(item => `${item.sliceId}: no longer required: ${item.dropped}. Reason: ${item.reason}`),
+                ...(result.selfReported ?? []).map(id => `${id}: checks were reported by the worker, not seen by Keel`),
             ].join("\n");
         }
         case "amend_ownership":
-            return JSON.stringify(await amendOwnership({ ...args, cwd }), null, 2);
+            return JSON.stringify(await (args.sliceId ? amendOwnership({ ...args, cwd }) : ownFiles({ ...args, cwd })), null, 2);
         case "release":
             return JSON.stringify(await releaseSlice({ ...args, cwd }), null, 2);
         case "reconcile": {
@@ -207,166 +253,6 @@ export async function dispatchWorkstreamTool(args = {}, cwd = process.cwd(), ada
         default:
             throw new Error(`Unknown keel_workstream action '${action}'.`);
     }
-}
-
-function synthesizeAdviseTextFromWorkstream(ws) {
-    const lines = [ws.title];
-    for (const fact of ws.empiricalFacts || []) lines.push(fact.claim);
-    for (const dec of ws.decisions || []) {
-        lines.push(`${dec.topic}: ${dec.decision}. ${dec.rationale}`);
-    }
-    for (const seam of ws.agreedSeams || []) lines.push(seam);
-    for (const q of ws.openQuestions || []) {
-        if (q.status === "open") lines.push(q.question);
-    }
-    return lines.filter(Boolean).join("\n");
-}
-
-async function resolveAdviseSource(args = {}, cwd = process.cwd()) {
-    const explicitDescription = typeof args.description === "string" ? args.description.trim() : "";
-    const ws = args.slug || !explicitDescription ? await getWorkstream({ cwd, slug: args.slug }) : null;
-
-    if (!explicitDescription && !ws) {
-        throw new Error(
-            "No description provided and no active workstream found. Pass a description or open a workstream first.",
-        );
-    }
-
-    const description = [explicitDescription, ws ? synthesizeAdviseTextFromWorkstream(ws) : ""]
-        .filter(Boolean)
-        .join("\n");
-    const signals = Array.isArray(args.signals) ? [...args.signals] : [];
-    const hasOpenProductQuestion = (ws?.openQuestions || []).some(
-        (q) => q.status === "open" && q.kind === "product",
-    );
-    if (hasOpenProductQuestion && !signals.includes("ambiguous-product")) {
-        signals.push("ambiguous-product");
-    }
-
-    const policy = ws?.strategy ?? readDefaults();
-    return {
-        description,
-        signals,
-        workstream: ws?.slug,
-        profile: args.profile ?? policy.profile,
-        learn: args.learn ?? policy.learn,
-    };
-}
-
-export async function dispatchAdviseTool(args = {}, cwd = process.cwd()) {
-    const [forgeInfo, source] = await Promise.all([
-        detectForge(cwd),
-        resolveAdviseSource(args, cwd),
-    ]);
-    const options = {
-        description: source.description,
-        signals: source.signals,
-        forge: forgeInfo.forge,
-        stage: args.stage || "both",
-        profile: source.profile,
-        learn: source.learn,
-        capabilities: args.capabilities,
-    };
-    const baseline = adviseSkills(options);
-    const baseReport = baseline.direct || args.capabilities?.companionSkills === false
-        ? baseline
-        : adviseSkills({ ...options, inventory: await discoverCompanions(cwd) });
-    const report = source.workstream
-        ? { workstream: source.workstream, ...baseReport }
-        : baseReport;
-    return args.format === "text" ? formatAdvisorReport(report) : JSON.stringify(report, null, 2);
-}
-
-function parseAdviseArgs(rawArgs = "") {
-    const tokens = String(rawArgs || "")
-        .trim()
-        .split(/\s+/)
-        .filter(Boolean);
-    let printOnly = false;
-    const kept = [];
-    for (const token of tokens) {
-        if (token === "--print" || token === "-p") {
-            printOnly = true;
-        } else {
-            kept.push(token);
-        }
-    }
-    return {
-        printOnly,
-        cleanedDescription: kept.join(" ").trim(),
-    };
-}
-
-export async function runAdviseCommand(session, rawArgs = "", cwd = process.cwd()) {
-    const { printOnly, cleanedDescription } = parseAdviseArgs(rawArgs);
-    if (printOnly) {
-        const text = await dispatchAdviseTool(
-            { description: cleanedDescription || undefined, format: "text" },
-            cwd,
-        );
-        await session.log(text);
-        return { mode: "print", text };
-    }
-
-    let precomputed = null;
-    try {
-        precomputed = await dispatchAdviseTool(
-            { description: cleanedDescription || undefined, format: "text" },
-            cwd,
-        );
-    } catch (err) {
-        if (
-            !String(err?.message || "").includes(
-                "No description provided and no active workstream found",
-            )
-        ) {
-            throw err;
-        }
-    }
-
-    await session.log("keel: running Stage 3 skill and PR-strategy advisor...", {
-        ephemeral: true,
-    });
-
-    const prompt = precomputed
-        ? [
-              "Run Keel Stage 3 skill and PR-strategy advisor for this conversation.",
-              cleanedDescription ? `Requested goal: ${cleanedDescription}` : "Use the selected workstream.",
-              "",
-              "Precomputed advisor baseline:",
-              "```text",
-              precomputed,
-              "```",
-              "",
-              "1. Load `keel_workstream` and `keel_advise_skills` via `tool_search_tool` when needed.",
-              "2. Check recommendations against actual session capabilities. Never invoke user-only skills. Prefer direct handling for small, clear edits.",
-              "3. Explain the choices, skipped checks and any missing capabilities. For substantial work include the PR strategy and proposed slice count.",
-              "4. Advice only. Do not change the workstream, call `set_strategy` or launch workers.",
-          ].join("\n")
-        : [
-              "Run Keel Stage 3 skill and PR-strategy advisor from this conversation's context.",
-              "",
-              "1. Load `keel_workstream` and `keel_advise_skills` via `tool_search_tool`.",
-              "2. Call `keel_advise_skills` with the goal from this chat and actual host capabilities. Do not open or change a workstream.",
-              "3. Explain the recommended approach and skips. Use direct handling for small tasks. Never invoke user-only skills or launch workers.",
-          ].join("\n");
-
-    await session.send({ prompt });
-    return { mode: "send", precomputed: Boolean(precomputed) };
-}
-
-export async function runTeachCommand(session, question = "") {
-    const topic = String(question || "").trim();
-    await session.log("keel: starting companion teaching...", {
-        ephemeral: true,
-    });
-    const request = topic
-        ? `Learner question or topic: ${topic}`
-        : "No specific question was passed. Briefly introduce the active workstream if available, then ask what I want to explore.";
-    const prompt = `Load Keel's \`teach-me\` skill (\`keel:teach-me\`). Follow its routing rules and keep the lesson read-only.\n\n${request}`;
-
-    await session.send({ prompt });
-    return { mode: "send", question: topic || null };
 }
 
 export async function dispatchWorktreeTool(args = {}, cwd = process.cwd()) {
@@ -476,10 +362,9 @@ export async function dispatchCarveTool(args = {}, cwd = process.cwd()) {
  * Builds runtime Tool definitions directly from `extension.json` declarations
  * so dormant-manifest advertisements and live registrations never drift.
  */
-export function createKeelTools(getCwd = () => process.cwd()) {
+export function createKeelTools(getCwd = () => process.cwd(), { userMessages } = {}) {
     const dispatchByName = {
-        keel_workstream: (args) => dispatchWorkstreamTool(args, getCwd(), loadedAdapter("extension", dispatchWorkstreamTool)),
-        keel_advise_skills: (args) => dispatchAdviseTool(args, getCwd()),
+        keel_workstream: (args) => dispatchWorkstreamTool(args, getCwd(), loadedAdapter("extension", dispatchWorkstreamTool), userMessages),
         keel_worktree: (args) => dispatchWorktreeTool(args, getCwd()),
         keel_carve: (args) => dispatchCarveTool(args, getCwd()),
     };

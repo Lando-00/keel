@@ -38,6 +38,7 @@ function invalidRecord(id, record) {
 }
 
 function landed(record, observation) {
+    if (record.localCompletion && !record.parked && observation?.localLanded === true) return true;
     return !record.parked && record.pr === "merged" && isValidGitOid(record.landedSha) &&
         observation?.landingConfirmed === true &&
         (observation.landedSha === undefined || observation.landedSha === record.landedSha);
@@ -51,7 +52,7 @@ function freshness(record, observation, base) {
     if (base.branch !== record.targetBranch || base.baseSha !== record.baseSha) return "stale";
     if (!record.branch || !observation || observation.problems?.length) return "unknown";
     if (observation.pr != null && observation.pr !== record.pr) return "stale";
-    if (observation.dirty === true) return "stale";
+    if (observation.dirty === true || observation.checksOutdated) return "stale";
     for (const key of ["branch", "targetBranch", "baseSha", "headSha"]) {
         if (!observation[key]) return "unknown";
         if (record[key] !== observation[key]) return "stale";
@@ -75,7 +76,8 @@ function policy(ws, observations) {
         const slice = plan.get(id);
         if (!slice) throw new Error(`Unknown slice '${id}'.`);
         const parents = slice.dependsOn ?? [];
-        const unmerged = parents.filter(parent => records.get(parent).pr !== "merged");
+        const unmerged = parents.filter(parent => records.get(parent).pr !== "merged" &&
+            !landed(records.get(parent), observed[parent]));
         const target = records.get(id).targetBranch ?? observed[id]?.targetBranch;
         let branch = ws.baseBranch;
         let baseSha = observations.baseSha;
@@ -88,9 +90,12 @@ function policy(ws, observations) {
         } else if (unmerged.length) {
             const parent = unmerged[0];
             const record = records.get(parent);
-            blockedReason = freshness(record, observed[parent], resolve(parent));
+            const local = record.localCompletion && record.pr === "none";
+            // Unpublished work can only be built on by other unpublished work.
+            if (local) blockedReason = slice.noPush && !record.parked && observed[parent]?.localReady ? resolve(parent).blockedReason : "dependency";
+            else blockedReason = freshness(record, observed[parent], resolve(parent));
             branch = record.branch;
-            baseSha = record.headSha;
+            baseSha = local ? observed[parent]?.headSha : record.headSha;
         } else if (!branch || !isValidGitOid(baseSha) ||
             parents.some(parent => !landed(records.get(parent), observed[parent]))) {
             blockedReason = "unknown";
@@ -115,7 +120,8 @@ function resources(slice) {
     return (slice.exclusiveResources ?? []).map(name => name.trim());
 }
 
-export function computeFrontier(ws, observations = {}) {
+// `prefer` gives one slice first call on free capacity, so other ready work cannot block a deliberate choice.
+export function computeFrontier(ws, observations = {}, { prefer } = {}) {
     const { slices, records, observed, resolve } = policy(ws, observations);
     const limit = ws.strategy?.maxConcurrentWorkers;
     const { hostLimit } = observations;
@@ -141,7 +147,8 @@ export function computeFrontier(ws, observations = {}) {
     const localCompleted = [];
     const waitingVerification = [];
     const blocked = [];
-    for (const slice of slices) {
+    const ordered = prefer ? [...slices].sort((a, b) => (b.sliceId === prefer) - (a.sliceId === prefer)) : slices;
+    for (const slice of ordered) {
         const { sliceId, title, dependsOn = [] } = slice;
         const record = records.get(sliceId);
         const base = resolve(sliceId);

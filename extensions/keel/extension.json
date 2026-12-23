@@ -2,44 +2,27 @@
   "schemaVersion": 1,
   "initialization": "module",
   "commands": [
-    { "name": "keel-help", "description": "Choose a Keel workflow and see examples. Add --print for a local list." },
-    { "name": "keel-setup", "description": "Review optional companions and defaults. Use --print for a local report or defaults <profile> <adaptive|workers> <on|off> to save Learn and worker preferences." },
-    { "name": "keel-grill", "description": "Explore a decision with Keel: /keel-grill [auto] <goal>. No implementation." },
-    { "name": "keel-advice", "description": "Choose available skills and a PR strategy: /keel-advice [--print] [goal]" },
-    { "name": "keel-resume", "description": "Reconcile before continuing a workstream: /keel-resume [slug]" },
-    { "name": "keel-workstream", "description": "Inspect or select saved work: /keel-workstream [list | status | use <slug> | frontier | audit | reconcile]" },
-    { "name": "keel-wt", "description": "Manage isolated worktrees: /keel-wt [list | audit | ensure | rm]" },
-    { "name": "keel-carve", "description": "Split a prototype into reviewable changes: /keel-carve <PR or branch>" },
-    { "name": "keel-carve-status", "description": "Inspect a prototype split: /keel-carve-status [slug]" },
     {
-      "name": "workitem",
-      "description": "Inspect or manage Keel workstreams: /workitem [status | list | open <ref> | use <slug> | frontier | audit | reconcile [slug] | packet [teach|ticket <id>|spike] | init-ado | doctor]"
+      "name": "keel-resume",
+      "description": "Carry on saved work: /keel-resume [name, in your own words]"
     },
     {
-      "name": "wt",
-      "description": "Manage sibling git worktrees (<repo>.worktrees\\<slug>): /wt [list | audit | ensure <slug> [baseRef] | rm <slug> [--force]]"
+      "name": "keel-status",
+      "description": "See what is done, running and waiting on you: /keel-status [name]"
     },
     {
-      "name": "advise",
-      "description": "Run Stage 3 skill and PR-strategy advisor in chat (pass --print for 0-token log): /advise [--print] [summary]"
+      "name": "keel-grill",
+      "description": "Settle a design without building it: /keel-grill <idea>. Start with interview to get one question at a time."
     },
     {
-      "name": "advice",
-      "description": "Alias for /advise. Run Stage 3 skill and PR-strategy advisor in chat: /advice [--print] [summary]"
-    },
-    {
-      "name": "carve-status",
-      "description": "Inspect pinned spike diff inventory and PR carve ledger status: /carve-status [workstream]"
-    },
-    {
-      "name": "keel-teach",
-      "description": "Start or continue a companion teaching conversation for a topic or question: /keel-teach [topic or question]"
+      "name": "keel-help",
+      "description": "See the commands and check your setup. Use --print to skip the chat reply, or defaults <profile> <adaptive|workers> <on|off> to save defaults."
     }
   ],
   "tools": [
     {
       "name": "keel_workstream",
-      "description": "Plan and inspect Keel workstreams. Reconcile before resuming. Claim a slice before launch and spawn only on acquired: true. Release confirmed stops or failed launches. Record SHA-bound verdicts.",
+      "description": "Plan and run work that spans several workers or PRs. `open` with tickets makes the plan, `begin` reserves a ticket and returns its instructions, `status` and `audit` show progress, `resume` continues after a restart.",
       "defer": "auto",
       "exposure": "automatic",
       "parameters": {
@@ -49,6 +32,8 @@
             "type": "string",
             "enum": [
               "open",
+              "begin",
+              "start",
               "status",
               "json",
               "list",
@@ -78,7 +63,7 @@
               "init_tracker_docs",
               "doctor"
             ],
-            "description": "Operation to perform."
+            "description": "open: create a plan. begin: reserve the next ticket and prepare its checkout. start: link a checkout the host made. resume: continue saved work. audit: is it finished?"
           },
           "slug": {
             "type": "string",
@@ -98,7 +83,12 @@
           },
           "trackerMode": {
             "type": "string",
-            "enum": ["auto", "azdo", "github", "local"],
+            "enum": [
+              "auto",
+              "azdo",
+              "github",
+              "local"
+            ],
             "description": "Tracker template for 'init_tracker_docs' (default 'auto')."
           },
           "claim": {
@@ -111,7 +101,10 @@
           },
           "questionKind": {
             "type": "string",
-            "enum": ["empirical", "product"],
+            "enum": [
+              "empirical",
+              "product"
+            ],
             "description": "'empirical' (agent-provable) or 'product' (genuine human taste choice)."
           },
           "question": {
@@ -132,7 +125,7 @@
           },
           "rationale": {
             "type": "string",
-            "description": "Why this option or PR strategy won."
+            "description": "Why this option won. Optional for a plan."
           },
           "authority": {
             "type": "string",
@@ -170,207 +163,539 @@
             ],
             "description": "Chosen PR decomposition strategy."
           },
-          "maxConcurrentWorkers": { "type": "integer", "minimum": 1, "description": "Optional explicit ceiling. Omit for adaptive concurrency on new workstreams." },
-          "adaptive": { "type": "boolean", "description": "Clear saved numeric worker and retry ceilings." },
-          "decisionKey": { "type": "string", "description": "Stable identifier for safe replay of a decision." },
-          "publication": { "type": "string", "enum": ["pr", "local"], "description": "PR delivery or local only. Neither permits automatic merge." },
-          "planningOnly": { "type": "boolean", "description": "Disallow production claims." },
-          "scheduled": { "type": "boolean", "description": "Opt in to App wakes only on explicit request. Not an actual host schedule." },
-          "wake": { "type": "boolean", "description": "Scheduled resume requires the bound session, automation and workstream." },
-          "sessionId": { "type": "string" },
-          "automationId": { "type": "string" },
-          "cadence": { "type": "string" },
-          "scheduleState": { "type": "string", "enum": ["active", "paused", "cleared"] },
-          "snapshotRevision": { "type": "string", "description": "Pass the latest resume snapshot with matching observations on a claim." },
-          "owner": { "type": "string" },
-          "condition": { "type": "object", "properties": { "type": { "enum": ["human", "dependency", "external"], "type": "string" }, "value": { "type": "string" } }, "required": ["type", "value"] },
-          "conditionEvidence": { "type": "object", "properties": { "type": { "type": "string" }, "value": { "type": "string" }, "proof": { "type": "string" } }, "required": ["type", "value", "proof"] },
-          "widen": { "type": "boolean", "description": "Coordinator only. Require exact paths and a reason within the agreed goal." },
-          "profile": { "type": "string", "enum": ["quick", "standard", "full", "explore", "learn"] },
-          "learn": { "type": "boolean" },
+          "maxConcurrentWorkers": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Optional explicit ceiling. Omit for adaptive concurrency on new workstreams."
+          },
+          "adaptive": {
+            "type": "boolean",
+            "description": "Clear saved numeric worker and retry ceilings."
+          },
+          "decisionKey": {
+            "type": "string",
+            "description": "Stable identifier for safe replay of a decision."
+          },
+          "publication": {
+            "type": "string",
+            "enum": [
+              "pr",
+              "local"
+            ],
+            "description": "PR delivery or local only. Neither permits automatic merge."
+          },
+          "planningOnly": {
+            "type": "boolean",
+            "description": "Disallow production claims."
+          },
+          "scheduled": {
+            "type": "boolean",
+            "description": "Opt in to App wakes only on explicit request. Not an actual host schedule."
+          },
+          "wake": {
+            "type": "boolean",
+            "description": "Scheduled resume requires the bound session, automation and workstream."
+          },
+          "sessionId": {
+            "type": "string"
+          },
+          "automationId": {
+            "type": "string"
+          },
+          "cadence": {
+            "type": "string"
+          },
+          "scheduleState": {
+            "type": "string",
+            "enum": [
+              "active",
+              "paused",
+              "cleared"
+            ]
+          },
+          "snapshotRevision": {
+            "type": "string",
+            "description": "Pass the latest resume snapshot with matching observations on a claim."
+          },
+          "owner": {
+            "type": "string"
+          },
+          "condition": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "enum": [
+                  "human",
+                  "dependency",
+                  "external"
+                ],
+                "type": "string"
+              },
+              "value": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "value"
+            ]
+          },
+          "conditionEvidence": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string"
+              },
+              "value": {
+                "type": "string"
+              },
+              "proof": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "value",
+              "proof"
+            ]
+          },
+          "widen": {
+            "type": "boolean",
+            "description": "Coordinator only. Require exact paths and a reason within the agreed goal."
+          },
+          "profile": {
+            "type": "string",
+            "enum": [
+              "quick",
+              "standard",
+              "full",
+              "explore",
+              "learn"
+            ]
+          },
+          "learn": {
+            "type": "boolean"
+          },
           "estimatedPrs": {
             "type": "integer",
             "description": "Estimated number of PRs."
           },
           "spikeHypotheses": {
             "type": "array",
-            "items": { "type": "string" },
+            "items": {
+              "type": "string"
+            },
             "description": "Empirical hypotheses a spike PR/branch will test."
           },
           "slices": {
             "type": "array",
-            "description": "Ordered PR ticket slices with acyclic dependsOn, disjoint ownedGlobs, and checkable exitPredicate.",
+            "description": "Tickets, each with an outcome, files including tests, and commands that prove it. Tickets that can run together must not share files.",
             "items": {
               "type": "object",
               "properties": {
-                "sliceId": { "type": "string" },
-                "title": { "type": "string" },
-                "summary": { "type": "string" },
-                "dependsOn": { "type": "array", "items": { "type": "string" } },
-                "exclusiveResources": { "type": "array", "items": { "type": "string" } },
-                "tddMode": {
-                  "type": "string",
-                  "enum": ["mattpocock-seam", "pstack-regression", "none-mechanical"]
+                "sliceId": {
+                  "type": "string"
                 },
-                "files": { "type": "array", "items": { "type": "string" } },
-                "requiredInputs": { "type": "array", "items": { "type": "string" }, "description": "Exact files required in the pinned commit, not output files or ownership patterns." },
-                "newProject": { "type": "boolean", "description": "Allow an empty pinned tree for a new project." },
-                "noPush": { "type": "boolean", "description": "Local work only. Do not push or open a PR." },
-                "amendmentGlobs": { "type": "array", "items": { "type": "string" }, "description": "Allowed scope for exact paths. Defaults to siblings and tests. Empty disables ordinary grants." },
-                "protectedGlobs": { "type": "array", "items": { "type": "string" }, "description": "Never grant these paths in an amendment." },
-                "ownedGlobs": { "type": "array", "items": { "type": "string" } },
-                "exitPredicate": { "type": "string" },
-                "recommendedSkills": { "type": "array", "items": { "type": "string" }, "description": "Optional eligible companion IDs such as pstack:tdd. Omit to select automatically. Do not include manual commands or composite names." },
-                "maxFixRounds": { "type": "integer" },
-                "verificationCmds": { "type": "array", "items": { "type": "string" } }
+                "title": {
+                  "type": "string"
+                },
+                "summary": {
+                  "type": "string",
+                  "description": "The outcome in a sentence or two."
+                },
+                "dependsOn": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "exclusiveResources": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "files": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "requiredInputs": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Exact files required in the pinned commit, not output files or ownership patterns."
+                },
+                "newProject": {
+                  "type": "boolean",
+                  "description": "Allow an empty pinned tree for a new project."
+                },
+                "noPush": {
+                  "type": "boolean",
+                  "description": "Local work only. Do not push or open a PR."
+                },
+                "amendmentGlobs": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Allowed scope for exact paths. Defaults to siblings and tests. Empty disables ordinary grants."
+                },
+                "protectedGlobs": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Never grant these paths in an amendment."
+                },
+                "ownedGlobs": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "exitPredicate": {
+                  "type": "string",
+                  "description": "Plain-language finish line, for work no command can prove."
+                },
+                "recommendedSkills": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Installed skills this ticket should use, when the user or the work calls for one. Omit for ordinary work."
+                },
+                "verificationCmds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Exact commands that prove this ticket, one per entry. Keel runs these. Choose ones that fail without the change."
+                },
+                "prove": {
+                  "type": "array",
+                  "description": "Only for results no command can settle, such as a deployed service, a screen or answer quality. An agent tests each one and hands in evidence. Keel flags them in the audit. Leave out when commands are enough.",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "description": "Short name, e.g. search-works."
+                      },
+                      "what": {
+                        "type": "string",
+                        "description": "What must be true, in the user's terms."
+                      },
+                      "by": {
+                        "type": "string",
+                        "enum": [
+                          "agent",
+                          "independent"
+                        ],
+                        "description": "agent (default): the worker may test it. independent: a fresh agent that did not write the code."
+                      },
+                      "deployed": {
+                        "type": "boolean",
+                        "description": "Must be tested on a deployed build of this exact commit."
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "what"
+                    ]
+                  }
+                }
               },
-              "required": ["sliceId", "title"]
+              "required": [
+                "sliceId",
+                "title"
+              ]
             }
           },
-          "branch": { "type": "string" },
-          "worktreePath": { "type": "string" },
-          "repoRoot": { "type": "string", "description": "Expected canonical main checkout for preflight or claim." },
-          "launchMode": { "type": "string", "enum": ["local", "remote"], "description": "Local materializes the pin from this repository. Remote requires the same live origin tip." },
-          "loadedSkillVersion": { "type": "string", "description": "Version reported by the loaded Keel skill. Omit if unknown." },
-          "files": { "type": "array", "items": { "type": "string" }, "description": "Exact additional ticket paths for amend_ownership. Requires reason, attemptId and expectedRevision." },
-          "deliveryKey": { "type": "string", "description": "Use the pending attempt.delivery.key on update_slice. Never resend after a missing receipt." },
-          "deliveryStatus": { "type": "string", "enum": ["confirmed", "failed", "uncertain"], "description": "Host receipt for the launch. Timeout is uncertain, not a confirmed stop." },
+          "branch": {
+            "type": "string"
+          },
+          "worktreePath": {
+            "type": "string"
+          },
+          "repoRoot": {
+            "type": "string",
+            "description": "Expected canonical main checkout for preflight or claim."
+          },
+          "launchMode": {
+            "type": "string",
+            "enum": [
+              "local",
+              "remote"
+            ],
+            "description": "Local materializes the pin from this repository. Remote requires the same live origin tip."
+          },
+          "loadedSkillVersion": {
+            "type": "string",
+            "description": "Version reported by the loaded Keel skill. Omit if unknown."
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Exact additional ticket paths for amend_ownership. Requires reason, attemptId and expectedRevision."
+          },
+          "deliveryKey": {
+            "type": "string",
+            "description": "Use the pending attempt.delivery.key on update_slice. Never resend after a missing receipt."
+          },
+          "deliveryStatus": {
+            "type": "string",
+            "enum": [
+              "confirmed",
+              "failed",
+              "uncertain"
+            ],
+            "description": "Host receipt for the launch. Timeout is uncertain, not a confirmed stop."
+          },
           "workerProof": {
             "type": "object",
             "description": "Remote worker report before editing. Confirm actual checkout HEAD and all required inputs. Wait for attempt.workerReady before editing.",
             "properties": {
-              "sessionId": { "type": "string" },
-              "branch": { "type": "string" },
-              "headSha": { "type": "string" },
-              "inputs": { "type": "array", "items": { "type": "string" } }
+              "sessionId": {
+                "type": "string"
+              },
+              "branch": {
+                "type": "string"
+              },
+              "headSha": {
+                "type": "string"
+              },
+              "inputs": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
             },
-            "required": ["sessionId", "branch", "headSha", "inputs"]
+            "required": [
+              "sessionId",
+              "branch",
+              "headSha",
+              "inputs"
+            ]
           },
-          "childSessionId": { "type": "string" },
-          "attemptId": { "type": "string", "description": "Unique assignment ID. Reuse only for the same attempt." },
-          "expectedRevision": { "type": "integer", "minimum": 0, "description": "Current slice revision for claim, update_slice or release. Initially zero." },
-          "targetBranch": { "type": "string" },
-          "landedSha": { "type": "string", "description": "Actual landing commit, including squash merges." },
-          "prStatus": { "type": "string", "enum": ["none", "open", "closed", "merged"] },
-          "workerFinished": { "type": "boolean" },
-          "coordinator": { "type": "boolean" },
-          "carveRequired": { "type": "boolean" },
-          "adoptLegacy": { "type": "boolean", "description": "Explicitly adopt an existing legacy worker." },
-          "reason": { "type": "string", "description": "Justification for a file grant or confirmed release reason, e.g. spawn_failed or worker_stopped." },
-          "spawnFailed": { "type": "boolean" },
-          "workerStopped": { "type": "boolean" },
-          "observations": { "type": "object", "description": "Optional Git snapshot with baseSha, slices by ID and unmatchedWorktrees. Omit to inspect live Git." },
-          "externalObservations": { "type": "object", "description": "Coordinator observations: prs and sessions keyed by attempt ID." },
-          "apply": { "type": "boolean", "description": "Reconcile is report-only unless true. Apply guarded attachments and verdict demotions only." },
-          "expectedRevisions": { "type": "object", "additionalProperties": { "type": "integer", "minimum": 0 } },
-          "format": { "type": "string", "enum": ["json", "text"], "description": "Reconcile output. Defaults to JSON." },
-          "baseSha": { "type": "string" },
-          "headSha": { "type": "string" },
-          "prNumber": { "type": "integer" },
-          "prUrl": { "type": "string" },
+          "childSessionId": {
+            "type": "string"
+          },
+          "attemptId": {
+            "type": "string",
+            "description": "Unique assignment ID. Reuse only for the same attempt."
+          },
+          "expectedRevision": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Current slice revision for claim, update_slice or release. Initially zero."
+          },
+          "targetBranch": {
+            "type": "string"
+          },
+          "landedSha": {
+            "type": "string",
+            "description": "Actual landing commit, including squash merges."
+          },
+          "prStatus": {
+            "type": "string",
+            "enum": [
+              "none",
+              "open",
+              "closed",
+              "merged"
+            ]
+          },
+          "workerFinished": {
+            "type": "boolean"
+          },
+          "coordinator": {
+            "type": "boolean"
+          },
+          "carveRequired": {
+            "type": "boolean"
+          },
+          "adoptLegacy": {
+            "type": "boolean",
+            "description": "Explicitly adopt an existing legacy worker."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why: for a file grant, a release (e.g. spawn_failed or worker_stopped), or a plan change that drops required proof."
+          },
+          "spawnFailed": {
+            "type": "boolean"
+          },
+          "workerStopped": {
+            "type": "boolean"
+          },
+          "observations": {
+            "type": "object",
+            "description": "Optional Git snapshot with baseSha, slices by ID and unmatchedWorktrees. Omit to inspect live Git."
+          },
+          "externalObservations": {
+            "type": "object",
+            "description": "Coordinator observations: prs and sessions keyed by attempt ID."
+          },
+          "apply": {
+            "type": "boolean",
+            "description": "Reconcile is report-only unless true. Apply guarded attachments and verdict demotions only."
+          },
+          "expectedRevisions": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "json",
+              "text"
+            ],
+            "description": "Reconcile output. Defaults to JSON."
+          },
+          "baseSha": {
+            "type": "string"
+          },
+          "headSha": {
+            "type": "string"
+          },
+          "prNumber": {
+            "type": "integer"
+          },
+          "prUrl": {
+            "type": "string"
+          },
           "findings": {
             "type": "array",
             "items": {
               "type": "object",
               "properties": {
-                "claim": { "type": "string" },
-                "evidence": { "type": "string" }
+                "claim": {
+                  "type": "string"
+                },
+                "evidence": {
+                  "type": "string"
+                }
               }
             }
           },
-          "sliceId": { "type": "string" },
+          "sliceId": {
+            "type": "string"
+          },
           "state": {
             "type": "string",
-            "enum": ["in_progress", "verified", "pr_open", "merged", "blocked"]
+            "enum": [
+              "in_progress",
+              "verified",
+              "pr_open",
+              "merged",
+              "blocked"
+            ]
           },
           "checks": {
             "type": "object",
             "properties": {
-              "testsPassed": { "type": "boolean" },
-              "codeReviewClean": { "type": "boolean" },
-              "carveAuditClean": { "type": "boolean" }
+              "testsPassed": {
+                "type": "boolean"
+              },
+              "codeReviewClean": {
+                "type": "boolean"
+              },
+              "carveAuditClean": {
+                "type": "boolean"
+              }
             }
           },
-          "notes": { "type": "string" },
-          "hypothesis": { "type": "string", "description": "Changed explanation for a guarded record_retry request." },
-          "evidenceDigest": { "type": "string", "description": "SHA-256 of new evidence for record_retry." },
-          "noPush": { "type": "boolean", "description": "Confirm the slice is explicitly local for complete_local." },
-          "evidencePath": { "type": "string", "description": "Checkout-relative path of a retained check receipt." },
-          "digest": { "type": "string", "description": "Optional tested scoped source fingerprint." },
-          "review": { "type": "string" },
-          "outcome": { "type": "string" },
-          "limits": { "type": "string" },
-          "decisions": { "type": "string" },
+          "notes": {
+            "type": "string"
+          },
+          "hypothesis": {
+            "type": "string",
+            "description": "Changed explanation for a guarded record_retry request."
+          },
+          "evidenceDigest": {
+            "type": "string",
+            "description": "SHA-256 of new evidence for record_retry."
+          },
+          "noPush": {
+            "type": "boolean",
+            "description": "Confirm the slice is explicitly local for complete_local."
+          },
+          "evidencePath": {
+            "type": "string",
+            "description": "Checkout-relative path of a retained check receipt."
+          },
+          "digest": {
+            "type": "string",
+            "description": "Optional tested scoped source fingerprint."
+          },
+          "review": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string"
+          },
+          "limits": {
+            "type": "string"
+          },
+          "decisions": {
+            "type": "string"
+          },
           "packetTarget": {
             "type": "string",
-            "enum": ["overview", "spike", "slice", "ticket", "teach"],
+            "enum": [
+              "overview",
+              "spike",
+              "slice",
+              "ticket",
+              "teach"
+            ],
             "description": "Self-contained kickoff prompt/packet kind ('ticket' for Autopilot child sessions, 'teach' for Companion Learning session)."
+          },
+          "goal": {
+            "type": "string",
+            "description": "For resume: the user's own words, e.g. 'the face recognition feature'. Returns choices when unclear."
+          },
+          "checkout": {
+            "type": "string",
+            "enum": [
+              "keel",
+              "host"
+            ],
+            "description": "For begin. keel (default) creates the checkout. host leaves it to an App session, whose worker then runs start."
+          },
+          "proof": {
+            "type": "string",
+            "enum": [
+              "observed",
+              "reported"
+            ],
+            "description": "observed (default when tickets say how they are proven) accepts only checks Keel ran and tests with evidence. reported trusts the worker and is flagged in the audit."
+          },
+          "request": {
+            "type": "string",
+            "description": "For open: the user's words about this goal, word for word. Leave out to save the whole chat, which is right unless it covered other work first."
+          },
+          "separate": {
+            "type": "boolean",
+            "description": "For open: start a new goal even though similar work is unfinished. Only when the user wants both."
+          },
+          "begin": {
+            "type": "boolean",
+            "description": "For open: also start the first ready ticket and return its instructions. Saves a call when you will do the work yourself."
           }
         },
-        "required": ["action"]
-      }
-    },
-    {
-      "name": "keel_advise_skills",
-      "description": "Recommend relevant pstack, Matt Pocock, Porthole, and Keel skills plus PR strategy and Lean Autopilot gates for a spec, ticket, or active workstream.",
-      "defer": "auto",
-      "exposure": "automatic",
-      "idempotent": true,
-      "parameters": {
-        "type": "object",
-        "properties": {
-          "slug": {
-            "type": "string",
-            "description": "Optional workstream slug (defaults to active workstream when description is omitted)."
-          },
-          "profile": { "type": "string", "enum": ["quick", "standard", "full", "explore", "learn"] },
-          "learn": { "type": "boolean" },
-          "capabilities": {
-            "type": "object",
-            "properties": {
-              "createSession": { "type": "boolean" },
-              "taskWorkers": { "type": "boolean" },
-              "canvases": { "type": "boolean" },
-              "porthole": { "type": "boolean" },
-              "companionSkills": { "type": "boolean", "description": "Whether companion skill plugins are available." }
-            }
-          },
-          "description": {
-            "type": "string",
-            "description": "Optional summary of the feature, spec, bug, or ticket (defaults to active workstream when omitted)."
-          },
-          "signals": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "enum": [
-                "ambiguous-product",
-                "unfamiliar-codebase",
-                "schema-or-api",
-                "architecture-boundary",
-                "concurrency",
-                "performance",
-                "security-or-auth",
-                "bug",
-                "ui",
-                "wide-refactor",
-                "external-api",
-                "prototype-spike"
-              ]
-            },
-            "description": "Optional explicit risk/shape signals (auto-augmented from description keywords)."
-          },
-          "stage": {
-            "type": "string",
-            "enum": ["spec", "ticket", "both"],
-            "description": "Whether advising Spec Creation, Ticket Execution, or both (default 'both')."
-          },
-          "format": {
-            "type": "string",
-            "enum": ["text", "json"],
-            "description": "Output format (default 'json')."
-          }
-        }
+        "required": [
+          "action"
+        ]
       }
     },
     {
@@ -383,7 +708,12 @@
         "properties": {
           "action": {
             "type": "string",
-            "enum": ["ensure", "list", "audit", "remove"],
+            "enum": [
+              "ensure",
+              "list",
+              "audit",
+              "remove"
+            ],
             "description": "Worktree lifecycle operation."
           },
           "slug": {
@@ -403,7 +733,9 @@
             "description": "Force removal even when dirty or unpushed (default false)."
           }
         },
-        "required": ["action"]
+        "required": [
+          "action"
+        ]
       }
     },
     {
@@ -416,7 +748,12 @@
         "properties": {
           "action": {
             "type": "string",
-            "enum": ["status", "inventory", "plan", "audit"],
+            "enum": [
+              "status",
+              "inventory",
+              "plan",
+              "audit"
+            ],
             "description": "Carve operation."
           },
           "slug": {
@@ -441,17 +778,40 @@
             "items": {
               "type": "object",
               "properties": {
-                "sliceId": { "type": "string" },
-                "title": { "type": "string" },
-                "summary": { "type": "string" },
-                "dependsOn": { "type": "array", "items": { "type": "string" } },
+                "sliceId": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "summary": {
+                  "type": "string"
+                },
+                "dependsOn": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
                 "tddMode": {
                   "type": "string",
-                  "enum": ["mattpocock-seam", "pstack-regression", "none-mechanical"]
+                  "enum": [
+                    "mattpocock-seam",
+                    "pstack-regression",
+                    "none-mechanical"
+                  ]
                 },
-                "verificationCmds": { "type": "array", "items": { "type": "string" } }
+                "verificationCmds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
               },
-              "required": ["sliceId", "title"]
+              "required": [
+                "sliceId",
+                "title"
+              ]
             }
           },
           "ledger": {
@@ -460,16 +820,24 @@
           },
           "mode": {
             "type": "string",
-            "enum": ["slice", "stack-top"],
+            "enum": [
+              "slice",
+              "stack-top"
+            ],
             "description": "Audit a single slice or compare stack-top directly against spikeSha."
           },
-          "sliceId": { "type": "string", "description": "Target sliceId when mode='slice'." },
+          "sliceId": {
+            "type": "string",
+            "description": "Target sliceId when mode='slice'."
+          },
           "headRef": {
             "type": "string",
             "description": "Git ref/SHA to audit (defaults to 'HEAD')."
           }
         },
-        "required": ["action"]
+        "required": [
+          "action"
+        ]
       }
     }
   ],
@@ -488,11 +856,22 @@
           },
           "view": {
             "type": "string",
-            "enum": ["keel-pipeline", "carve-flow", "pr-strategies", "catalog"]
+            "enum": [
+              "keel-pipeline",
+              "carve-flow",
+              "pr-strategies",
+              "catalog"
+            ]
           },
           "scenario": {
             "type": "string",
-            "enum": ["all", "auto-tickets", "spike-and-carve", "quick-bug", "ado-work"]
+            "enum": [
+              "all",
+              "auto-tickets",
+              "spike-and-carve",
+              "quick-bug",
+              "ado-work"
+            ]
           },
           "selectedNodeId": {
             "type": "string"
@@ -507,9 +886,13 @@
             "type": "object",
             "additionalProperties": false,
             "properties": {
-              "nodeId": { "type": "string" }
+              "nodeId": {
+                "type": "string"
+              }
             },
-            "required": ["nodeId"]
+            "required": [
+              "nodeId"
+            ]
           }
         },
         {
@@ -521,13 +904,26 @@
             "properties": {
               "view": {
                 "type": "string",
-                "enum": ["keel-pipeline", "carve-flow", "pr-strategies", "catalog"]
+                "enum": [
+                  "keel-pipeline",
+                  "carve-flow",
+                  "pr-strategies",
+                  "catalog"
+                ]
               },
               "scenario": {
                 "type": "string",
-                "enum": ["all", "auto-tickets", "spike-and-carve", "quick-bug", "ado-work"]
+                "enum": [
+                  "all",
+                  "auto-tickets",
+                  "spike-and-carve",
+                  "quick-bug",
+                  "ado-work"
+                ]
               },
-              "selectedNodeId": { "type": "string" }
+              "selectedNodeId": {
+                "type": "string"
+              }
             }
           }
         },
@@ -555,11 +951,19 @@
             "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
             "description": "Stable topic or workstream slug (e.g. '142-auth-lease')."
           },
-          "title": { "type": "string" },
-          "mission": { "type": "string" },
+          "title": {
+            "type": "string"
+          },
+          "mission": {
+            "type": "string"
+          },
           "activeTab": {
             "type": "string",
-            "enum": ["diagram", "concepts", "quiz"]
+            "enum": [
+              "diagram",
+              "concepts",
+              "quiz"
+            ]
           }
         }
       },
@@ -571,28 +975,57 @@
             "type": "object",
             "additionalProperties": false,
             "properties": {
-              "topicId": { "type": "string" },
-              "title": { "type": "string" },
-              "mission": { "type": "string" },
-              "summary": { "type": "string" },
+              "topicId": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "mission": {
+                "type": "string"
+              },
+              "summary": {
+                "type": "string"
+              },
               "activeTab": {
                 "type": "string",
-                "enum": ["diagram", "concepts", "quiz"]
+                "enum": [
+                  "diagram",
+                  "concepts",
+                  "quiz"
+                ]
               },
               "diagramNodes": {
                 "type": "array",
                 "items": {
                   "type": "object",
                   "properties": {
-                    "id": { "type": "string" },
-                    "col": { "type": "number" },
-                    "row": { "type": "number" },
-                    "badge": { "type": "string" },
-                    "title": { "type": "string" },
-                    "detail": { "type": "string" },
-                    "codeRef": { "type": "string" }
+                    "id": {
+                      "type": "string"
+                    },
+                    "col": {
+                      "type": "number"
+                    },
+                    "row": {
+                      "type": "number"
+                    },
+                    "badge": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "codeRef": {
+                      "type": "string"
+                    }
                   },
-                  "required": ["id", "title"]
+                  "required": [
+                    "id",
+                    "title"
+                  ]
                 }
               },
               "diagramEdges": {
@@ -600,11 +1033,20 @@
                 "items": {
                   "type": "object",
                   "properties": {
-                    "from": { "type": "string" },
-                    "to": { "type": "string" },
-                    "label": { "type": "string" }
+                    "from": {
+                      "type": "string"
+                    },
+                    "to": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    }
                   },
-                  "required": ["from", "to"]
+                  "required": [
+                    "from",
+                    "to"
+                  ]
                 }
               },
               "concepts": {
@@ -612,12 +1054,23 @@
                 "items": {
                   "type": "object",
                   "properties": {
-                    "term": { "type": "string" },
-                    "definition": { "type": "string" },
-                    "whyItMatters": { "type": "string" },
-                    "codeRef": { "type": "string" }
+                    "term": {
+                      "type": "string"
+                    },
+                    "definition": {
+                      "type": "string"
+                    },
+                    "whyItMatters": {
+                      "type": "string"
+                    },
+                    "codeRef": {
+                      "type": "string"
+                    }
                   },
-                  "required": ["term", "definition"]
+                  "required": [
+                    "term",
+                    "definition"
+                  ]
                 }
               },
               "quizzes": {
@@ -625,12 +1078,27 @@
                 "items": {
                   "type": "object",
                   "properties": {
-                    "question": { "type": "string" },
-                    "options": { "type": "array", "items": { "type": "string" } },
-                    "correctIndex": { "type": "integer" },
-                    "explanation": { "type": "string" }
+                    "question": {
+                      "type": "string"
+                    },
+                    "options": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "correctIndex": {
+                      "type": "integer"
+                    },
+                    "explanation": {
+                      "type": "string"
+                    }
                   },
-                  "required": ["question", "options", "correctIndex"]
+                  "required": [
+                    "question",
+                    "options",
+                    "correctIndex"
+                  ]
                 }
               }
             }
@@ -645,10 +1113,16 @@
             "properties": {
               "activeTab": {
                 "type": "string",
-                "enum": ["diagram", "concepts", "quiz"]
+                "enum": [
+                  "diagram",
+                  "concepts",
+                  "quiz"
+                ]
               }
             },
-            "required": ["activeTab"]
+            "required": [
+              "activeTab"
+            ]
           }
         },
         {

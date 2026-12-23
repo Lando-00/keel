@@ -70,17 +70,54 @@ export function parsePorcelainWorktrees(rawBufferOrString) {
     return entries;
 }
 
+// One command asks this many times. Where a repository lives does not change meanwhile, but its worktrees can.
+const IDENTITY_MS = 5_000;
+const identities = new Map();
+
+function recent(startDir) {
+    const known = identities.get(startDir);
+    if (!known || Date.now() - known.at >= IDENTITY_MS) return null;
+    // Someone may have created a repository inside this one since then.
+    const moved = existsSync(join(startDir, ".git")) !== (canonicalComparePath(startDir) === canonicalComparePath(known.identity.currentCheckoutRoot));
+    return moved ? null : known;
+}
+
+/** Where this repository lives, without its worktrees. Use resolveRepoTopology when you need those. */
+export async function resolveRepoIdentity(cwd = process.cwd()) {
+    const known = recent(toToolPath(cwd));
+    if (known) return known.identity;
+    const { worktrees, ...identity } = await resolveRepoTopology(cwd);
+    return identity;
+}
+
 /**
  * Resolves repository topology from any directory (main checkout, subfolder,
  * linked worktree, or repo created with `--separate-git-dir`).
  */
 export async function resolveRepoTopology(cwd = process.cwd()) {
     const startDir = toToolPath(cwd);
-    const rev = await runCommand(
-        "git",
-        ["rev-parse", "--git-dir", "--git-common-dir", "--is-bare-repository"],
-        { cwd: startDir },
-    );
+    const known = recent(startDir);
+    if (known) {
+        const list = await runCommand("git", ["worktree", "list", "--porcelain", "-z"], { cwd: startDir });
+        if (list.ok) return { ...known.identity, worktrees: parsePorcelainWorktrees(list.stdout) };
+    }
+    identities.delete(startDir);
+    const topology = await readTopology(startDir);
+    if (topology.isGitRepo && !topology.isBare) {
+        const { worktrees, ...identity } = topology;
+        if (identities.size > 100) identities.clear();
+        identities.set(startDir, { at: Date.now(), identity });
+    }
+    return topology;
+}
+
+async function readTopology(startDir) {
+    const [rev, top, wtList, defaultBranch] = await Promise.all([
+        runCommand("git", ["rev-parse", "--git-dir", "--git-common-dir", "--is-bare-repository"], { cwd: startDir }),
+        runCommand("git", ["rev-parse", "--show-toplevel"], { cwd: startDir }),
+        runCommand("git", ["worktree", "list", "--porcelain", "-z"], { cwd: startDir }),
+        detectDefaultBranch(startDir),
+    ]);
     if (!rev.ok) {
         const stderrText = (rev.stderr || rev.error || "").trim();
         if (/cannot use bare repository/i.test(stderrText)) {
@@ -125,7 +162,7 @@ export async function resolveRepoTopology(cwd = process.cwd()) {
 
     let currentCheckoutRoot = null;
     if (!isBareFlag) {
-        const top = await runCommand("git", ["rev-parse", "--show-toplevel"], { cwd: startDir });
+
         if (top.ok && top.stdout.trim()) {
             currentCheckoutRoot = nativePath(top.stdout.trim());
         }
@@ -135,9 +172,6 @@ export async function resolveRepoTopology(cwd = process.cwd()) {
         Boolean(currentCheckoutRoot) &&
         canonicalComparePath(resolvedGitDir) === canonicalComparePath(resolvedCommonDir);
 
-    const wtList = await runCommand("git", ["worktree", "list", "--porcelain", "-z"], {
-        cwd: startDir,
-    });
     const worktrees = wtList.ok ? parsePorcelainWorktrees(wtList.stdout) : [];
     const primaryEntry = worktrees[0] || null;
     const isBare = Boolean(primaryEntry?.bare || (isBareFlag && !primaryEntry));
@@ -170,7 +204,6 @@ export async function resolveRepoTopology(cwd = process.cwd()) {
         ? join(dirname(mainRepoRoot), `${repoName}.worktrees`)
         : null;
 
-    const defaultBranch = await detectDefaultBranch(startDir);
     const keySource = canonicalComparePath(mainRepoRoot || resolvedCommonDir);
     const hash = createHash("sha256").update(keySource).digest("hex").slice(0, 8);
     const safeStem = repoName.toLowerCase().replace(/[^a-z0-9._-]+/g, "-");

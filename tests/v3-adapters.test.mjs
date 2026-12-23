@@ -6,12 +6,11 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { adviseSkills } from "../extensions/keel/lib/advisor.mjs";
 import { EDGES, NODES, QUICK_SCENARIOS, STAGES } from "../extensions/keel/lib/atlas-data.mjs";
 import { formatReconcileReport, formatWorkstreamSummary } from "../extensions/keel/lib/format.mjs";
 import { resolveProfile } from "../extensions/keel/lib/profiles.mjs";
 import { WORKFLOW_PROFILES } from "../extensions/keel/lib/store.mjs";
-import { createKeelTools, dispatchAdviseTool, dispatchWorkstreamTool } from "../extensions/keel/lib/tools.mjs";
+import { createKeelTools, dispatchWorkstreamTool } from "../extensions/keel/lib/tools.mjs";
 
 const cli = fileURLToPath(new URL("../scripts/keel-cli.mjs", import.meta.url));
 
@@ -42,22 +41,6 @@ test("profiles keep delivery gates across hosts and opt into teaching independen
     assert.throws(() => resolveProfile({ profile: "unsupported" }), /Unknown workflow profile/);
 });
 
-test("advice selects host tools independently of the forge and keeps required checks", () => {
-    for (const forge of ["azdo", "github"]) {
-        const options = { forge, profile: "quick", description: "Fix a crash" };
-        const cliReport = adviseSkills({ ...options, capabilities: { taskWorkers: true, companionSkills: false } });
-        assert.equal(cliReport.workerMode, "worktree-task");
-        assert.equal(cliReport.teachMode, "off");
-        assert.deepEqual(cliReport.ticketPhase, []);
-        assert.ok(cliReport.gates.includes("review"));
-        assert.doesNotMatch(JSON.stringify(cliReport), /create_session|porthole|canvas/i);
-        const app = adviseSkills({ ...options, capabilities: { createSession: true, companionSkills: true } });
-        assert.equal(app.workerMode, "worktree-session");
-        assert.ok(app.ticketPhase.some(item => item.skill.includes("pstack:tdd")));
-        assert.deepEqual(adviseSkills({ ...options, profile: "explore" }).ticketPhase, []);
-    }
-});
-
 async function fixture(t) {
     const cwd = mkdtempSync(join(tmpdir(), "keel-adapters-"));
     t.after(() => rmSync(cwd, { recursive: true, force: true }));
@@ -85,7 +68,7 @@ async function fixture(t) {
 test("tool policy, replay, confirmed release and exploration use the active workstream", async t => {
     const { cwd, run, assignment, claim } = await fixture(t);
     const tools = createKeelTools(() => cwd);
-    assert.equal(tools.length, 4);
+    assert.equal(tools.length, 3);
     const tool = tools.find(item => item.name === "keel_workstream");
     for (const action of ["claim", "release", "reconcile"]) {
         assert.ok(tool.parameters.properties.action.enum.includes(action));
@@ -96,9 +79,6 @@ test("tool policy, replay, confirmed release and exploration use the active work
     assert.match(status, /Profile: +full .*Learn: on .*Worker cap: 1/);
     assert.match(status, /capacity/);
     assert.deepEqual(JSON.parse(await run("json")).strategy.slices[0].exclusiveResources, ["db"]);
-    const advice = JSON.parse(await dispatchAdviseTool({ capabilities: { taskWorkers: true } }, cwd));
-    assert.equal(advice.profile, "full");
-    assert.equal(advice.teachMode, "inline-packet");
     const packet = await run("packet", { packetTarget: "teach", question: "Why is slice b waiting?" });
     assert.match(packet, /teach in place/i);
     assert.match(packet, /Why is slice b waiting\?/);

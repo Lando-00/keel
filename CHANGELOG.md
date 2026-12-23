@@ -1,5 +1,74 @@
 # Changelog
 
+## 0.7.0
+
+**Finishing work**
+
+- Keel runs each ticket's check itself and ties the result to the exact files. A worker can no longer finish by saying the tests passed. Set `proof: "reported"` to trust workers; the audit flags those tickets.
+- Workers finish with one command, `done -- <check>`. They need no attempt IDs, revisions, delivery keys or evidence files.
+- Checks run only from the top of the checkout, so the same words cannot start a different program in a subfolder.
+- `open` can start the first ticket in the same call.
+- Tickets can list folders and patterns such as `src/*` as their files.
+- `open` accepts tickets, so a plan takes one call. `begin` reserves a ticket, prepares its checkout and returns the instructions.
+- Finished work reopens if its check later fails, its plan changes, or untested commits are added. Run `done` again to finish it.
+- Work is refused when its commit lacks a file that was tested, such as one Git ignores, or when a merge leaves the finished version behind.
+- Tickets can pass alone and still break each other. The audit says when they were not tested together, and `verify` runs every check on the combined work once all of it is there. If that fails, the work stays open until it passes.
+- The audit shows when a ticket edited the script that checks it.
+- If files are written while a check runs, Keel asks for one more run.
+- Checks refuse common package installs and inline shell commands, because your command approval sees only the outer Keel command. A timeout stops everything the check started.
+
+**Proving what a command cannot**
+
+- A ticket can ask an agent to test something, such as a deployed service or a screen, and hand in evidence. It can require a fresh agent or a deployed build of the exact commit.
+- "Could not tell" never passes. Editing the code or losing the evidence reopens the ticket, until its PR merges.
+- Long jobs survive a restart. Their link is saved and the result is collected later, unless the code or the question has changed.
+- The audit marks evidence that is only a link, because Keel does not open or keep it.
+- Keel points out a new test that also passes on the old code.
+- The audit lists agent-tested results, weak tests and any required proof that was dropped after work started.
+- Agents learn how each project is tested and choose the least that proves the change.
+
+**Planning**
+
+- Grilling sends separate questions to subagents and asks you only what evidence cannot settle. It ends with a list of what was decided for you.
+- Agents check their own work first. They call in a challenger when you ask, or before something that cannot be undone. It comes from a different company than the agent's own model, and needs a failing example.
+- Improvement goals aim for 100x, or show the measured limit.
+- Starting a goal that matches unfinished work offers to continue it.
+
+**Fewer commands**
+
+- Five commands remain: `/keel`, `/keel-resume`, `/keel-status`, `/keel-grill` and `/keel-help`. `/keel-status` replaces `/keel-workstream`, and `/keel-help` includes `/keel-setup`.
+- Removed: `/keel-setup`, `/keel-advice`, `/keel-teach`, `/keel-carve`, `/keel-carve-status`, `/keel-wt`, `/keel-workstream`, `/workitem`, `/wt`, `/advise`, `/advice` and `/carve-status`. Ask for these in your own words. Agents still have the tools.
+
+**Continuing work**
+
+- `/keel-resume the face recognition feature` finds a goal by name. If several match, it shows them.
+- Keel saves your request in your own words and puts it in every ticket. A new agent no longer works from another agent's summary.
+- After a restart, a new agent can carry on in the same checkout.
+- Local-only tickets can build on each other. Before, a dependent local ticket waited forever.
+- Merging one local ticket no longer strands the others, and a ticket may improve a file its parent finished. Finished work stays finished after you merge it and delete its checkout and branch.
+- Several workstreams can finish in the same repository, and no two tickets share a checkout.
+- A stopped ticket or failed launch can be started again. An upgrade no longer blocks finished work.
+- A lock left by a crashed process clears itself.
+
+**Less to read**
+
+- The guidance is about 10% shorter in total, and most of it now loads only when needed. Tickets state each fact once.
+- The skill advisor is gone. In trials on a hard job, agents never loaded a skill it suggested, and did as well without it. Copilot still lists your installed skills.
+
+**Fixes**
+
+- Staged content that nobody tested no longer counts as complete.
+- A merge must contain the verified work. Unrelated commits were accepted. If someone edited the tested files while merging, they are tested again first.
+- Verification requires a branch built on the target it names.
+- Files hidden with `skip-worktree` or `assume-unchanged` are included in ownership checks.
+- Changing the files of a verified ticket is refused.
+- Recovery applies the same first-checkout rules as a normal start. One rejected checkout no longer blocks the others.
+- Parking on something that is not a ticket is refused instead of getting stuck.
+- `init-ado` and tracker setup no longer overwrite your existing guide.
+- The evaluation script no longer gives credit for refusing work for the wrong reason.
+
+**Upgrading:** saved workstreams keep working. Local results recorded by older versions need one fresh check. `scripts/scorecard.mjs` compares two versions of Keel on the same jobs.
+
 ## 0.6.0
 
 - Rebuild a workstream from saved decisions, live evidence and an automatically generated `RESUME.md`. Use `/keel-workstream audit` to distinguish waiting from completion.

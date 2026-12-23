@@ -1,7 +1,7 @@
 export const PLUGINS = {
     keel: {
         id: "keel",
-        label: "Keel v0.6",
+        label: "Keel v0.7",
         subtitle: "Start with /keel-help. Choose a workflow, check companions and resume saved work.",
         badge: "KEEL",
         tone: "teal",
@@ -30,7 +30,7 @@ export const PLUGINS = {
     app: {
         id: "app",
         label: "Copilot App / CLI",
-        subtitle: "Capability-driven dispatch: App worktree sessions, CLI /keel-wt + task, or manual packet",
+        subtitle: "Capability-driven dispatch: App worktree sessions, CLI worktree + task, or manual packet",
         badge: "HOST",
         tone: "green",
     },
@@ -39,21 +39,20 @@ export const PLUGINS = {
 export const SCENARIOS = {
     all: {
         id: "all",
-        label: "Full v0.6 Deterministic Flow",
+        label: "Full v0.7 Deterministic Flow",
         summary:
-            "Complete v0.6.0 workflow across GitHub & Azure DevOps: capability profiles, glob-aware fences, atomic claims (adaptive), non-mutating reconcile, SHA-bound verdicts & configured-base PR stacks.",
+            "Complete v0.7.0 workflow across GitHub & Azure DevOps: capability profiles, glob-aware fences, atomic claims (adaptive), non-mutating reconcile, SHA-bound verdicts & configured-base PR stacks.",
         steps: [],
     },
     "auto-tickets": {
         id: "auto-tickets",
         label: "1. Standard -> Atomic Claim & Verify",
         summary:
-            "Default v0.6 flow (profile: standard, learn: false): auto-grill -> taste gate -> disjoint glob fences incl. tests -> atomic claim (adaptive, exclusiveResources[], acquired: true) -> App/CLI worker -> reconcile -> fence+SHA audit -> PR stack.",
+            "Default v0.7 flow (profile: standard, learn: false): auto-grill -> taste gate -> disjoint glob fences incl. tests -> atomic claim (adaptive, exclusiveResources[], acquired: true) -> App/CLI worker -> reconcile -> fence+SHA audit -> PR stack.",
         steps: [
             "keel-entry",
             "grill-docs-auto",
             "taste-gate",
-            "skill-advisor-spec",
             "spec-tickets-out",
             "strat-tracer",
             "atomic-claim",
@@ -68,9 +67,9 @@ export const SCENARIOS = {
     },
     "spike-and-carve": {
         id: "spike-and-carve",
-        label: "2. Spike -> /keel-carve + Opt-In Learn",
+        label: "2. Spike -> Split into PRs + Opt-In Learn",
         summary:
-            "High cross-layer uncertainty: auto-grill -> unmerged spike off configured baseBranch -> /keel-carve 100% hunk ledger -> atomic claim per slice (opt-in learn: true child or inline) -> committed fence diff & stack-top drift audit -> verified stack.",
+            "High cross-layer uncertainty: auto-grill -> unmerged spike off configured baseBranch -> split with a 100% hunk ledger -> atomic claim per slice (opt-in learn: true child or inline) -> committed fence diff & stack-top drift audit -> verified stack.",
         steps: [
             "keel-entry",
             "grill-docs-auto",
@@ -110,13 +109,12 @@ export const SCENARIOS = {
         id: "ado-work",
         label: "4. ADO / CLI Fallback & Reconcile",
         summary:
-            "Recover an interrupted Azure DevOps slice. Run /keel-workstream reconcile before retrying. Use a CLI task when App sessions are unavailable. Retarget stacked PRs to the configured baseBranch.",
+            "Recover an interrupted Azure DevOps slice. Use /keel-resume, which checks existing workers before retrying. For a new repository, ask Copilot to set up Azure DevOps for Keel. Use a CLI task when App sessions are unavailable. Retarget stacked PRs to the configured baseBranch.",
         steps: [
             "repo-setup",
             "keel-entry",
             "grill-docs-auto",
             "taste-gate",
-            "skill-advisor-spec",
             "spec-tickets-out",
             "strat-tracer",
             "atomic-claim",
@@ -147,11 +145,11 @@ export const NODES = [
         row: 0.25,
         plugin: "keel",
         invocation: "On request. Use --print to inspect without a model turn.",
-        command: "/keel-help  |  /keel-setup  |  /keel-workstream doctor",
-        title: "Start here: /keel-setup",
+        command: "/keel-help  |  /keel-help --print",
+        title: "Start here: /keel-help",
         short: "See optional plugins and set defaults for future workstreams",
         whatItDoes:
-            "Check which companions are installed before choosing any changes. Keep Keel alone or approve the ones you want. Example: /keel-setup defaults standard adaptive off.",
+            "Check which companions are installed before choosing any changes. Keep Keel alone or approve the ones you want. Example: /keel-help defaults standard adaptive off.",
         whenToUse: "Once per repo on a home or work machine.",
         whenToSkip: "Already configured repos.",
         artifacts: ["Companion report", "Optional personal defaults"],
@@ -164,7 +162,7 @@ export const NODES = [
         row: 1.55,
         plugin: "keel",
         invocation: "User + Model skill (`/keel`)",
-        command: "/keel AB#1234   |   /keel #142   |   /keel-workstream status",
+        command: "/keel AB#1234   |   /keel #142   |   /keel-status",
         title: "/keel — Deterministic Orchestrator",
         short: "Opens workstream on configured baseBranch with profile & adaptive policy",
         whatItDoes:
@@ -187,7 +185,7 @@ export const NODES = [
         whatItDoes:
             "Charts an issue-tracker map of HITL/AFK decision tickets before spec creation when an initiative is too large and foggy for a single workstream.",
         whenToUse: "Sprawling multi-week greenfield architectures.",
-        whenToSkip: "Normal features and multi-PR tasks (`/keel-grill auto` + `/keel` is faster).",
+        whenToSkip: "Normal features and multi-PR tasks (`/keel-grill` + `/keel` is faster).",
         artifacts: ["Parent `wayfinder:map` issue + child decision tickets"],
         gotchas: "`disable-model-invocation: true` — invoke directly as a slash command.",
     },
@@ -197,14 +195,14 @@ export const NODES = [
         col: 1,
         row: 0.25,
         plugin: "keel",
-        invocation: "User + Model skill (`/keel-grill auto`)",
-        command: "/keel-grill auto <goal>",
-        title: "/keel-grill auto (Frontier Panel)",
+        invocation: "User + Model skill (`/keel-grill`)",
+        command: "/keel-grill <idea>",
+        title: "/keel-grill (Settle a Design)",
         short: "Resolves technical Qs via frontier subagents; explore profile stops here",
         whatItDoes:
             "Enumerates the design decision tree, dispatches a multi-vendor frontier subagent panel (`how`, `why`, `blast-radius`, `research`) to prove technical/architectural answers autonomously, and updates `GLOSSARY.md` + `docs/adr/`.",
         whenToUse: "Default for low-HITL technical grounding, or as the terminal phase for `profile: 'explore'`.",
-        whenToSkip: "Use interactive `/keel-grill` (without `auto`) if you want back-and-forth Socratic Q&A.",
+        whenToSkip: "Use `/keel-grill interview <idea>` if you want one question at a time.",
         artifacts: ["GLOSSARY.md", "docs/adr/NNNN-*.md", "Verified Fxx facts & Dxx technical decisions"],
         gotchas:
             "Under `profile: 'explore'`, the workstream ends cleanly with recorded findings and zero production worker dispatch.",
@@ -220,7 +218,7 @@ export const NODES = [
         short: "Surfaces ONLY genuine product/UX/taste calls with defaults",
         whatItDoes:
             "Presents only the questions no codebase trace or benchmark can answer (UX behavior, scope cutoffs, domain naming) with the frontier panel's recommended defaults so you confirm in seconds.",
-        whenToUse: "Right after `/keel-grill auto` finishes autonomous technical resolution.",
+        whenToUse: "Right after `/keel-grill` finishes autonomous technical resolution.",
         whenToSkip: "Pure bug fixes or refactors with zero product ambiguity.",
         artifacts: ["Settled product `Dxx` decisions — unlocks PR strategy & ticket locking"],
         gotchas: "`keel_workstream` blocks locking non-spike PR plans while any `product` question remains open.",
@@ -243,23 +241,6 @@ export const NODES = [
             "`profile: 'quick'` trims ceremony for small regressions, but never bypasses explicit file fences, atomic claims, SHA-bound evidence, or required review.",
     },
 
-    {
-        id: "skill-advisor-spec",
-        col: 2,
-        row: 0.25,
-        plugin: "keel",
-        invocation: "Ask before committing to a workflow",
-        command: "/keel-advice Add saved searches",
-        title: "Choose a method",
-        short: "Compare available skills and see why others were skipped",
-        whatItDoes:
-            "Evaluates risk signals and resolves `{gates, workerMode, teachMode, unavailable}` from actual host capabilities: `quick` (small regression), `standard` (default review), `full` (extended risk gates), `explore` (findings only, no dispatch), and `learn` (standard + opt-in teaching). Explicit `learn: true` also opts in on other profiles.",
-        whenToUse: "Automatically during `/keel` planning, or anytime via `/keel-advice` / `/advice`.",
-        whenToSkip: "Never skip before locking a multi-ticket plan.",
-        artifacts: ["Resolved profile policy (`workerMode`, `teachMode`, `gates`) + `recommendedSkills[]`"],
-        gotchas:
-            "Every delivery requires file fences, atomic claims, SHA-bound verdicts and review. Use App sessions or CLI worktrees with task workers. If neither is available, hand off a manual packet.",
-    },
     {
         id: "spec-tickets-out",
         col: 2,
@@ -287,7 +268,7 @@ export const NODES = [
         title: "Multi-Model Architect & Interrogate",
         short: "Races >=2 competing module designs & red-teams contested specs",
         whatItDoes:
-            "Triggered when `keel_advise_skills` detects cross-cutting boundaries, concurrency, or security: sketches deep interfaces (`codebase-design` + `architect`/`arena`) and tries to break them (`interrogate`).",
+            "For cross-cutting boundaries, concurrency or security: sketches deep interfaces (`codebase-design` + `architect`/`arena`) and tries to break them (`interrogate`).",
         whenToUse: "Non-trivial module boundaries, state machines, concurrency, and security/auth specs.",
         whenToSkip: "Routine CRUD slices inside existing clean seams.",
         artifacts: ["Agreed module test seams (`agreedSeams`) + synthesized interface contract"],
@@ -304,7 +285,7 @@ export const NODES = [
         title: "1. Single Surgical PR",
         short: "1 claimed worker off configured baseBranch -> 1 tight PR",
         whatItDoes:
-            "Claims one worker off the workstream's configured `baseBranch` (App child session or CLI `/keel-wt` + `task`), proves the exit predicate inside its explicit fence, and opens one cohesive PR.",
+            "Claims one worker off the workstream's configured `baseBranch` (App child session or CLI worktree + `task`), proves the exit predicate inside its explicit fence, and opens one cohesive PR.",
         whenToUse: "Bug fixes (`profile: 'quick'`) and small focused features.",
         whenToSkip: "Multi-concern >400 LOC changes.",
         artifacts: ["1 claimed attempt -> 1 verified PR targeting configured `baseBranch`"],
@@ -317,10 +298,10 @@ export const NODES = [
         plugin: "keel",
         invocation: "Strategy 2",
         command: "strategy: 'spike-then-carve'",
-        title: "2. Big Prototype PR -> /keel-carve",
-        short: "1 unmerged Spike off configured baseBranch -> /keel-carve into claimed slices",
+        title: "2. Big Prototype PR -> Split",
+        short: "1 unmerged Spike off configured baseBranch -> split into claimed slices",
         whatItDoes:
-            "Proves cross-layer integration in 1 throwaway Spike branch/Draft PR off configured `baseBranch`, harvests proven facts, then runs `/keel-carve` to split 100% of hunks into clean claimed slice workers.",
+            "Proves cross-layer integration in 1 throwaway Spike branch/Draft PR off configured `baseBranch`, harvests proven facts, then uses the `carve` skill to split 100% of hunks into clean claimed slice workers.",
         whenToUse: "High cross-layer uncertainty (DB + API + UI + auth/perf).",
         whenToSkip: "Known architecture where vertical tracer or parallel-integration slices are already clear.",
         artifacts: ["Pinned `refs/keel/spikes/<slug>` + `carve-plan.json`"],
@@ -365,12 +346,12 @@ export const NODES = [
         col: 4,
         row: 0.15,
         plugin: "keel",
-        invocation: "Opt-In Learn (`/keel-teach`, `profile: 'learn'`, `learn: true`, or `/keel:teach-me`)",
-        command: "/keel-teach [question]  |  learn: true  ->  1 App Learn child  |  inline elsewhere",
-        title: "Opt-In Learn (/keel-teach)",
+        invocation: "Opt-In Learn (ask Copilot to teach you, `profile: 'learn'`, or `learn: true`)",
+        command: "Teach me how this works  |  learn: true  ->  1 App Learn child  |  inline elsewhere",
+        title: "Opt-In Learn (teach-me)",
         short: "Disabled by default (learn: false); 1 App Learn child or inline elsewhere",
         whatItDoes:
-            "Optional conversational teaching activated only on `/keel-teach`, `/keel:teach-me`, `profile: 'learn'`, or `learn: true`. An App orchestrator opens or reuses one interactive Learn child (`coordinate_with_creator: false`) via the workstream's recorded Learn session ID; child sessions, standalone chats, and CLI teach inline without spawning grandchildren. Keeps the repo read-only and leaves `keel-learn` Canvas and Porthole optional.",
+            "Optional conversational teaching activated only when you ask to be taught, or on `profile: 'learn'`, or `learn: true`. An App orchestrator opens or reuses one interactive Learn child (`coordinate_with_creator: false`) via the workstream's recorded Learn session ID; child sessions, standalone chats, and CLI teach inline without spawning grandchildren. Keeps the repo read-only and leaves `keel-learn` Canvas and Porthole optional.",
         whenToUse: "When you want conversational architecture/domain explanations alongside or after a build.",
         whenToSkip: "Default `quick`, `standard`, `full`, and `explore` runs (`learn: false`).",
         artifacts: ["Recorded `learnSessionId` or inline chat answer + optional `keel-learn` diagram"],
@@ -391,16 +372,16 @@ export const NODES = [
         whenToUse: "Phase A of `spike-then-carve`.",
         whenToSkip: "Non-spike strategies.",
         artifacts: ["Unmerged `spike/<slug>` branch / Draft PR + recorded `headSha`"],
-        gotchas: "Never merge the spike directly; feed its `headSha` into `/keel-carve`.",
+        gotchas: "Never merge the spike directly; feed its `headSha` into the `carve` skill.",
     },
     {
         id: "carve-skill",
         col: 4,
         row: 2.15,
         plugin: "keel",
-        invocation: "User + Model skill (`/keel-carve`)",
-        command: "/keel-carve <pr-or-branch>   |   /keel-carve-status",
-        title: "/keel-carve — Hunk-Ledger Splitter",
+        invocation: "Ask Copilot to split your prototype (`carve` skill)",
+        command: "Split this prototype into PRs   |   keel_carve(status)",
+        title: "Carve — Hunk-Ledger Splitter",
         short: "Splits Spike PR into 100%-accounted slices -> feeds atomic claim queue",
         whatItDoes:
             "Snapshots `refs/keel/spikes/<slug>` against configured `baseBranch`, inventories `H001..Hnnn`, enforces 100% hunk disposition (`slice`, `splitNote`, `rewrite`, `drop`), and hands fenced slices to the atomic claim scheduler.",
@@ -424,7 +405,7 @@ export const NODES = [
         whenToSkip: "Never skip for production slices.",
         artifacts: ["Committed `revision + 1` slice record with `attempt { id, baseBranch, baseSha, claimedAt }`"],
         gotchas:
-            "A repeated identical claim returns `acquired: false` (no duplicate spawn). Release capacity only on confirmed stop — never on PR creation. On uncertain spawn, run `/keel-workstream reconcile` before retrying.",
+            "A repeated identical claim returns `acquired: false` (no duplicate spawn). Release capacity only on confirmed stop — never on PR creation. On uncertain spawn, run `keel_workstream(reconcile)` before retrying.",
     },
 
     {
@@ -432,7 +413,7 @@ export const NODES = [
         col: 5,
         row: 0.15,
         plugin: "app",
-        invocation: "App `create_session(mode:'autopilot')` | CLI `/keel-wt` + `task` | Manual packet",
+        invocation: "App `create_session(mode:'autopilot')` | CLI worktree + `task` | Manual packet",
         command: "keel_workstream(action: 'packet', packetTarget: 'ticket', sliceId)",
         title: "Worker Dispatch (App / CLI / Manual)",
         short: "Capability-driven worker spawn after acquired: true (2-fix-round ceiling)",
@@ -467,7 +448,7 @@ export const NODES = [
         row: 2.15,
         plugin: "keel",
         invocation: "Resume manually or request an App wake",
-        command: "/keel-resume [slug]  |  /keel-workstream audit [slug]",
+        command: "/keel-resume [name]  |  /keel-status [name]",
         title: "Resume without chat history",
         short: "Recover existing workers, continue independent work and audit completion",
         whatItDoes:
@@ -573,9 +554,8 @@ export const PIPELINE_EDGES = [
     { from: "keel-entry", to: "diagnose-bug", label: "quick bug" },
 
     { from: "grill-docs-auto", to: "taste-gate", label: "taste choices" },
-    { from: "taste-gate", to: "skill-advisor-spec", label: "aligned" },
+    { from: "taste-gate", to: "spec-tickets-out", label: "aligned" },
     { from: "taste-gate", to: "architect-arena", label: "if complex" },
-    { from: "skill-advisor-spec", to: "spec-tickets-out", label: "profile & policy" },
     { from: "architect-arena", to: "spec-tickets-out", label: "seams set" },
     { from: "diagnose-bug", to: "spec-tickets-out", label: "quick fence" },
 
@@ -611,7 +591,7 @@ export const CARVE_DEEP_DIVE_STEPS = [
         step: 1,
         nodeId: "grill-docs-auto",
         phase: "Auto-Grill & Lock Spike Hypotheses",
-        cmd: "/keel-grill auto  ->  set_strategy('spike-then-carve')",
+        cmd: "/keel-grill  ->  set_strategy('spike-then-carve')",
         detail:
             "Frontier subagents answer technical codebase questions, you settle only product taste, and Keel locks the empirical hypotheses the Spike exists to prove.",
     },
@@ -619,7 +599,7 @@ export const CARVE_DEEP_DIVE_STEPS = [
         step: 2,
         nodeId: "spike-build",
         phase: "Isolated Spike Worker Session",
-        cmd: "packetTarget: 'spike'  ->  App child session or CLI /keel-wt + task",
+        cmd: "packetTarget: 'spike'  ->  App child session or CLI worktree + task",
         detail:
             "Builds the messy end-to-end prototype off configured `baseBranch`, runs full CI/probes, and records proven findings + `headSha` (with optional `learn: true` study if opted in).",
     },
@@ -673,7 +653,7 @@ export const STRATEGY_CARDS = [
         name: "2. spike-then-carve",
         prs: "Spike -> reviewable slices",
         trigger: "Cross-layer uncertainty (DB + API + UI + auth/perf) where upfront slicing guesses wrong",
-        topology: "<baseBranch> -> spike/<slug> (unmerged) -> /keel-carve -> S1 -> S2 -> S3",
+        topology: "<baseBranch> -> spike/<slug> (unmerged) -> split -> S1 -> S2 -> S3",
         bestFor: "Hard integrations, novel UX/state flows, risky architectural bets",
     },
     {

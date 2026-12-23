@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { auditCompletion } from "./completion.mjs";
+import { redact } from "./request.mjs";
 
 function fingerprint(value) {
     const json = JSON.stringify(value, (key, item) => {
@@ -54,9 +55,7 @@ export function planResume(snapshot) {
 }
 
 function line(value) {
-    return String(value ?? "unknown").replace(/\s+/g, " ").trim()
-        .replace(/\b(?:bearer\s+|(?:password|token|secret|api[_-]?key)\s*[:=]\s*)\S+/gi, "[redacted]")
-        .replace(/\b(?:gh[pousr]_|github_pat_|sk-)[\w-]+/g, "[redacted]");
+    return redact(String(value ?? "unknown").replace(/\s+/g, " ").trim());
 }
 
 export function renderResume(snapshot) {
@@ -86,7 +85,8 @@ export function renderResume(snapshot) {
     if (plan.held.length) lines.push("Do not relaunch held workers.");
     for (const h of plan.held) {
         lines.push(`- ${line(h.sliceId)} held: ${line(h.attemptId)} at ${line(h.baseSha)}, ` +
-            `session ${line(h.childSessionId)}, delivery ${line(h.deliveryStatus)}.`);
+            `session ${line(h.childSessionId)}, delivery ${line(h.deliveryStatus)}${h.deliveryStatus === "confirmed" ? "" : ` ${line(h.deliveryKey)}`}, ` +
+            `revision ${line(ws.sliceRecords?.[h.sliceId]?.revision)}.`);
     }
     for (const p of plan.parked) {
         lines.push(`- ${line(p.sliceId)} parked by ${line(p.owner)}: ${line(p.reason)}. ` +
@@ -102,9 +102,9 @@ export function renderResume(snapshot) {
     }
     const next = plan.nextActions[0];
     if (plan.nextActions.length > 1) lines.push(`- ${plan.nextActions.length - 1} other eligible claims. Recheck before claiming.`);
-    const action = next ? `Next: claim ${line(next.sliceId)}. Launch only on acquired:true.` :
+    const action = next ? `Next: begin ${line(next.sliceId)}. Start a worker only when it returns acquired: true.` :
         plan.status === "complete" ? "Complete. No further claims." :
         `Resolve blockers and recheck with /keel-resume ${line(ws.slug)}. Preserve reservations.`;
-    lines.push("", action, "Full records: `workstream.json`, `slices/<sliceId>.json`, `BRIEF.md`.", "");
+    lines.push("", action, "Full records: `workstream.json`, `slices/<sliceId>.json`.", "");
     return lines.join("\n");
 }

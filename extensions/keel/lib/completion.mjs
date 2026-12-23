@@ -1,6 +1,8 @@
 import { isValidGitOid, isValidSlug } from "./command.mjs";
 import { validateParallelFileFencing } from "./fencing.mjs";
 import { computeFrontier } from "./frontier.mjs";
+import { plannedChecks, showCommand } from "./checks.mjs";
+import { passedTests } from "./proof.mjs";
 import { normalizeRecord } from "./state-machine.mjs";
 
 const text = value => typeof value === "string" && value.trim().length > 0;
@@ -44,7 +46,7 @@ function proven(slice, rec, { key, digest }) {
         return key === "localCompleted" && proof?.noPush === true && text(digest) && proof.digest === digest &&
             text(proof.evidenceDigest) && text(proof.evidencePath) && proof.checks?.testsPassed === true &&
             proof.checks.codeReviewClean === true && !proof.checks.staleAfterRebase &&
-            rec.attempt && proof.attemptId === rec.attempt.id && proof.baseSha === rec.attempt.baseSha &&
+            rec.attempt && proof.attemptId === rec.attempt.id && isValidGitOid(proof.baseSha) &&
             (!slice.carveRequired || proof.checks.carveAuditClean === true);
     }
     return key === "completed" && rec.verification === "passed" && ["merged", "open"].includes(rec.pr);
@@ -72,10 +74,15 @@ function editing(rec) {
 
 export function auditCompletion(snapshot) {
     const { workstream: ws, observations, findings, frontier, policy } = snapshot ?? {};
-    const held = [], parked = [], evidenceGaps = [], nextActions = [];
+    const held = [], parked = [], evidenceGaps = [], nextActions = [], selfReported = [], agentTested = [], weakChecks = [], changedChecks = [];
     const result = status => ({
         workstream: ws?.slug, status, humanOnly: status === "needs_input",
-        held, parked, evidenceGaps, nextActions,
+        held, parked, evidenceGaps, nextActions, ...(selfReported.length ? { selfReported } : {}),
+        ...(agentTested.length ? { agentTested } : {}), ...(weakChecks.length ? { weakChecks } : {}), ...(changedChecks.length ? { changedChecks } : {}),
+        ...(status === "complete" && observations.untestedTogether?.length ? { untestedTogether: observations.untestedTogether } : {}), 
+        ...(status === "complete" && !observations.untestedTogether?.length && ws.together?.agentTests?.length
+            ? ws.together.review ? { repeatedTogether: ws.together.review } : { notRepeatedTogether: ws.together.agentTests } : {}),
+        ...(ws?.strategy?.relaxed?.length ? { relaxed: ws.strategy.relaxed } : {}),
     });
     const gap = (sliceId, reason) => evidenceGaps.push({ sliceId, reason });
     function inconsistent(reason, sliceId = null) {
@@ -154,12 +161,15 @@ export function auditCompletion(snapshot) {
         if (!text(finding?.code) || (finding.sliceId != null && !ids.has(finding.sliceId))) {
             return inconsistent("invalid_finding");
         }
-        if (finding.code === "unrelated_changes") continue;
+        // An upgrade or a new worker limit cannot change what Keel already saw pass.
+        if (["unrelated_changes", "version_mismatch"].includes(finding.code)) continue;
+        if (finding.code === "orphan_worktree" && finding.observed?.empty) continue;
         if (finding.code === "dirty_worktree" && editing(records.get(finding.sliceId))) continue;
         gap(finding.sliceId ?? null, finding.code);
         if (finding.code !== "orphan_worktree") blocked.add(finding.sliceId ?? null);
     }
     if (!isValidGitOid(observations.baseSha)) gap(null, "base_unknown");
+    if (ws.together?.failed) gap(null, "combined_check_failed");
     if (explore) {
         if (!Array.isArray(ws.empiricalFacts) || !ws.empiricalFacts.some(f => text(f?.claim) && text(f.evidence))) {
             gap(null, "missing_findings");
@@ -177,7 +187,21 @@ export function auditCompletion(snapshot) {
         if (key !== supplied.get(id).key || digest !== supplied.get(id).digest) gap(id, "frontier_changed");
         else if (observations.slices[id]?.evidenceProblem) gap(id, "evidence_unreadable");
         else if (observations.slices[id]?.problems?.length && rec.pr !== "merged") gap(id, "checkout_unknown");
-        else if (proven(slice, rec, fresh.get(id))) verified.add(id);
+        else if (proven(slice, rec, fresh.get(id))) {
+            verified.add(id);
+            if ((rec.localCompletion?.checksSource ?? rec.checks?.source) === "reported") selfReported.push(id);
+            const source = rec.localCompletion?.digest ?? rec.checks?.sourceDigest;
+            for (const argv of plannedChecks(slice)) {
+                const run = rec.runs?.findLast(item => item.digest === source && showCommand(item.argv) === showCommand(argv));
+                if (run?.weak) weakChecks.push({ sliceId: id, check: showCommand(argv) });
+                // A changed check that still fails without the change has shown its worth.
+                if (run?.edited?.length && run.weak !== false) changedChecks.push({ sliceId: id, check: showCommand(argv), files: run.edited });
+            }
+            for (const { id: test, what, by, last } of passedTests(slice, rec, source)) {
+                agentTested.push({ sliceId: id, test, what, by, ...(last.tester ? { tester: last.tester } : {}), actual: last.actual,
+                    ...(last.evidence?.every(item => item.url) ? { linkOnly: true } : {}) });
+            }
+        }
         else if (!explore && rec.state === "planned" && key === "ready") candidates.push(slice);
         else gap(id, reason ?? "unfinished");
     }
@@ -185,7 +209,8 @@ export function auditCompletion(snapshot) {
     const ready = new Map();
     function gitReady(id) {
         if (!ready.has(id)) {
-            ready.set(id, verified.has(id) && !records.get(id).localCompletion && dependencies.get(id).every(gitReady));
+            const usable = !records.get(id)?.localCompletion || observations.slices[id]?.localReady === true;
+            ready.set(id, verified.has(id) && usable && dependencies.get(id).every(gitReady));
         }
         return ready.get(id);
     }

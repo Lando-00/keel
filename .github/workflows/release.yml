@@ -40,4 +40,4 @@ jobs:
             copilot plugin install keel@keel-marketplace
             ```
 
-            Run `/workitem doctor` after installation to check the local setup.
+            Run `/keel-help` after installation to see the commands and check your setup.

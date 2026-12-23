@@ -291,7 +291,8 @@ export async function initTrackerAndDomainDocs({
               ? renderGithubIssueTrackerDoc()
               : renderLocalIssueTrackerDoc();
 
-    writeFileSync(trackerPath, trackerContent, "utf8");
+    // Existing docs belong to the project. An explicit mode is a request to replace the tracker guide.
+    if (mode !== "auto" || !existsSync(trackerPath)) writeFileSync(trackerPath, trackerContent, "utf8");
     if (!existsSync(domainPath)) {
         writeFileSync(domainPath, DEFAULT_DOMAIN_DOC, "utf8");
     }

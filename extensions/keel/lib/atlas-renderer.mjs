@@ -949,7 +949,7 @@ export const CLIENT_JS = `
         const container = document.createElement("div");
         container.className = "structured-view";
         container.innerHTML =
-            '<h2 class="section-heading">Big Prototype PR &rarr; <code>/carve</code> Multi-PR Breakdown</h2>' +
+            '<h2 class="section-heading">Split a Big Prototype into Reviewable PRs</h2>' +
             '<p class="section-lead">Build one fast end-to-end Spike PR to retire cross-layer uncertainty, then split it into clean reviewable PRs with 100% hunk accounting. Click any step to inspect its underlying skill and gotchas.</p>' +
             '<div class="ledger-legend">' +
                 '<div class="ledger-box"><strong><code>slice</code> (+ <code>splitNote</code>)</strong><br/>Prototype hunk carries into 1 slice (or splits cleanly across 2 stacked slices with an explicit note).</div>' +
@@ -1244,7 +1244,7 @@ export function renderIndexHtml(state) {
       </div>
       <nav class="view-tabs" aria-label="Atlas Views">
         <button type="button" class="tab-btn" data-view-tab="keel-pipeline">1. Flow Diagram</button>
-        <button type="button" class="tab-btn" data-view-tab="carve-flow">2. Prototype &rarr; /carve</button>
+        <button type="button" class="tab-btn" data-view-tab="carve-flow">2. Split a Prototype</button>
         <button type="button" class="tab-btn" data-view-tab="pr-strategies">3. 6 PR Strategies</button>
         <button type="button" class="tab-btn" data-view-tab="catalog">4. All Skills &amp; Rules</button>
       </nav>

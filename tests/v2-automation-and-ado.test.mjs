@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { adviseSkills } from "../extensions/keel/lib/advisor.mjs";
 import { loadAtlasState, loadLearnState, saveAtlasState, saveLearnState } from "../extensions/keel/lib/canvases.mjs";
 import { initTrackerAndDomainDocs, parseRemoteHost } from "../extensions/keel/lib/forge.mjs";
 import {
@@ -13,14 +12,10 @@ import {
     claimSlice,
     computeWorkstreamFrontier,
     openWorkstream,
-    recordDecision,
-    recordFact,
     recordLearnSession,
-    recordQuestion,
     setPrStrategy,
     updateSliceStatus,
 } from "../extensions/keel/lib/store.mjs";
-import { dispatchAdviseTool, runAdviseCommand } from "../extensions/keel/lib/tools.mjs";
 
 function git(cwd, args) {
     return execFileSync("git", args, {
@@ -79,37 +74,6 @@ test("parseRemoteHost and initTrackerAndDomainDocs support Azure DevOps and GitH
     assert.equal(existsSync(initialized.domainPath), true);
     assert.match(readFileSync(initialized.trackerPath, "utf8"), /az boards work-item/);
     assert.match(readFileSync(initialized.steeringFile, "utf8"), /## Agent skills/);
-});
-
-test("adviseSkills recommends selective pstack/Matt skills and respects Azure DevOps forge", () => {
-    const complexAuth = adviseSkills({
-        description: "Rotate OAuth session leases concurrently under WebSocket reconnect storms",
-        forge: "azdo",
-        stage: "both",
-    });
-    assert.equal(complexAuth.detectedSignals.includes("concurrency"), true);
-    assert.equal(complexAuth.detectedSignals.includes("security-or-auth"), true);
-    assert.equal(
-        complexAuth.specPhase.some((s) => s.skill.includes("interrogate")),
-        true,
-    );
-    assert.equal(
-        complexAuth.optInHeavyGates.some((g) => g.skill === "thermos"),
-        true,
-    );
-    assert.match(complexAuth.forgeNotes, /Azure DevOps detected/);
-
-    const simpleBug = adviseSkills({
-        description: "Fix crash when invoice line item discount is zero",
-        forge: "github",
-        stage: "ticket",
-    });
-    assert.equal(simpleBug.suggestedStrategy, "single-surgical");
-    assert.equal(
-        simpleBug.ticketPhase.some((s) => s.skill.includes("pstack:tdd")),
-        true,
-    );
-    assert.equal(simpleBug.optInHeavyGates.length, 0, "Lean Autopilot skips heavy thermos/swarm on simple bugs");
 });
 
 test("Lean Autopilot enforces parallel file fencing, computes ready frontier, and builds Teach + Ticket packets", async (t) => {
@@ -258,11 +222,8 @@ test("Lean Autopilot enforces parallel file fencing, computes ready frontier, an
         sliceId: "02-queue",
     });
     assert.match(ticketPacket, /src\/queue\/\*\*/);
-    assert.match(ticketPacket, /strict explicit fence including tests/);
-    assert.doesNotMatch(ticketPacket, /plus matching test files/);
-    assert.match(ticketPacket, /npm test -- tests\/queue\.test\.js/);
-    assert.match(ticketPacket, /record_retry.*fresh evidence/);
-    assert.doesNotMatch(ticketPacket, /2 rounds/);
+    assert.match(ticketPacket, /Done when: npm test -- tests\/queue\.test\.js/);
+    assert.match(ticketPacket, /another attempt would repeat what you already tried/);
 });
 
 test("canvas state stores persist cleanly by domain key in isolated COPILOT_HOME", (t) => {
@@ -295,128 +256,4 @@ test("canvas state stores persist cleanly by domain key in isolated COPILOT_HOME
     });
     assert.equal(savedLesson.quizzes.length, 1);
     assert.equal(loadLearnState("4821-retry").title, "Retry Queue Architecture");
-});
-
-test("dispatchAdviseTool synthesizes active workstream context when description is omitted", async (t) => {
-    const sandbox = mkdtempSync(join(tmpdir(), "keel-auto-advise-"));
-    t.after(() => rmSync(sandbox, { recursive: true, force: true }));
-
-    const repoDir = join(sandbox, "AuthService");
-    initAdoRepo(repoDir);
-
-    const ws = await openWorkstream({
-        cwd: repoDir,
-        ref: "AB#9102",
-        title: "Refresh session leases",
-    });
-    await recordFact({
-        cwd: repoDir,
-        claim: "OAuth token rotation runs on concurrent worker callbacks",
-        evidence: "src/auth/lease.ts:42",
-    });
-    await recordDecision({
-        cwd: repoDir,
-        topic: "Lease locking",
-        decision: "Use atomic lease mutex per tenant",
-        rationale: "Avoid duplicate OAuth token refresh storms",
-        authority: "human-taste",
-        seam: "TokenLeaseStore.acquire(tenantId)",
-    });
-    await recordQuestion({
-        cwd: repoDir,
-        kind: "product",
-        question: "Should expired leases log out active tabs immediately?",
-    });
-
-    const jsonOut = await dispatchAdviseTool({}, repoDir);
-    const report = JSON.parse(jsonOut);
-    assert.equal(report.workstream, ws.slug);
-    assert.equal(report.detectedSignals.includes("concurrency"), true);
-    assert.equal(report.detectedSignals.includes("security-or-auth"), true);
-    assert.equal(report.detectedSignals.includes("ambiguous-product"), true);
-
-    const textOut = await dispatchAdviseTool({ format: "text" }, repoDir);
-    assert.match(textOut, new RegExp(`\\(workstream: ${ws.slug}, forge: azdo`));
-
-    const emptyRepoDir = join(sandbox, "EmptyService");
-    initAdoRepo(emptyRepoDir);
-
-    await assert.rejects(
-        () => dispatchAdviseTool({}, emptyRepoDir),
-        /No description provided and no active workstream/,
-    );
-});
-
-test("runAdviseCommand sends chat prompts with or without a saved workstream and supports --print", async (t) => {
-    const sandbox = mkdtempSync(join(tmpdir(), "keel-run-advise-"));
-    t.after(() => rmSync(sandbox, { recursive: true, force: true }));
-
-    function createFakeSession() {
-        const sent = [];
-        const logs = [];
-        return {
-            sent,
-            logs,
-            async send(payload) {
-                sent.push(payload);
-            },
-            async log(message, options) {
-                logs.push({ message, options });
-            },
-        };
-    }
-
-    const repoDir = join(sandbox, "AuthService");
-    initAdoRepo(repoDir);
-    const ws = await openWorkstream({
-        cwd: repoDir,
-        ref: "AB#9102",
-        title: "Refresh session leases",
-    });
-    await recordFact({
-        cwd: repoDir,
-        claim: "OAuth token rotation runs on concurrent worker callbacks",
-        evidence: "src/auth/lease.ts:42",
-    });
-    await recordDecision({
-        cwd: repoDir,
-        topic: "Lease locking",
-        decision: "Use atomic lease mutex per tenant",
-        rationale: "Avoid duplicate OAuth token refresh storms",
-        authority: "human-taste",
-        seam: "TokenLeaseStore.acquire(tenantId)",
-    });
-
-    const activeSession = createFakeSession();
-    const activeResult = await runAdviseCommand(activeSession, "", repoDir);
-    assert.deepEqual(activeResult, { mode: "send", precomputed: true });
-    assert.equal(activeSession.logs.length, 1);
-    assert.equal(activeSession.logs[0].options?.ephemeral, true);
-    assert.match(activeSession.logs[0].message, /Stage 3/i);
-    assert.equal(activeSession.sent.length, 1);
-    assert.match(activeSession.sent[0].prompt, new RegExp(`workstream: ${ws.slug}`));
-    assert.match(activeSession.sent[0].prompt, /keel_workstream/);
-    assert.match(activeSession.sent[0].prompt, /keel_advise_skills/);
-    assert.match(activeSession.sent[0].prompt, /set_strategy/);
-
-    const emptyRepoDir = join(sandbox, "EmptyService");
-    initAdoRepo(emptyRepoDir);
-
-    const emptySession = createFakeSession();
-    const emptyResult = await runAdviseCommand(emptySession, "", emptyRepoDir);
-    assert.deepEqual(emptyResult, { mode: "send", precomputed: false });
-    assert.equal(emptySession.logs.length, 1);
-    assert.equal(emptySession.logs[0].options?.ephemeral, true);
-    assert.equal(emptySession.sent.length, 1);
-    assert.match(emptySession.sent[0].prompt, /keel_workstream/);
-    assert.match(emptySession.sent[0].prompt, /open/);
-    assert.match(emptySession.sent[0].prompt, /keel_advise_skills/);
-    assert.match(emptySession.sent[0].prompt, /Stage 3/);
-
-    const printSession = createFakeSession();
-    const printResult = await runAdviseCommand(printSession, "--print", repoDir);
-    assert.equal(printResult.mode, "print");
-    assert.equal(printSession.sent.length, 0);
-    assert.equal(printSession.logs.length, 1);
-    assert.match(printSession.logs[0].message, new RegExp(`workstream: ${ws.slug}`));
 });

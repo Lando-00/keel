@@ -2,7 +2,7 @@ import { resolveProfile } from "./profiles.mjs";
 
 export function formatWorkstreamSummary(ws, frontier, report) {
     if (!ws) {
-        return "keel: no active workstream. Start one with `/keel <issue-or-goal>` or `/workitem open <title>`.";
+        return "keel: no active workstream. Start one with `/keel <issue-or-goal>`.";
     }
     const openEmpirical = (ws.openQuestions || []).filter(
         (q) => q.status === "open" && q.kind === "empirical",
@@ -57,6 +57,14 @@ export function formatWorkstreamSummary(ws, frontier, report) {
         }
     }
     if (report?.findings.length) lines.push(formatReconcileReport(report));
+    if (!ws.request?.length && ws.strategy?.slices?.length) {
+        lines.push("  The user's own request is not saved. Pass it word for word as `request` so later workers have it.");
+    }
+    if (frontier?.ready?.length) lines.push(`  Next: begin ${frontier.ready.map(item => item.sliceId).join(" or ")}`);
+    const unchecked = (ws.strategy?.slices ?? []).filter(s => !s.verificationCmds?.length && !s.prove?.length && !ws.sliceRecords?.[s.sliceId]?.attempt);
+    if (unchecked.length && ws.strategy.profile !== "explore") {
+        lines.push(`  No exact check for: ${unchecked.map(s => s.sliceId).join(", ")}. Add verificationCmds, or prove for something an agent must test.`);
+    }
 
     return lines.join("\n");
 }
@@ -113,7 +121,7 @@ export function formatCarveStatus(status) {
         return "keel carve: no active workstream.";
     }
     if (!status.hasInventory) {
-        return `keel carve (${status.workstream}): no spike diff inventory captured yet. Run \`/carve <branch-or-pr>\`.`;
+        return `keel carve (${status.workstream}): no prototype captured yet. Ask Copilot to split your prototype branch or PR into smaller PRs.`;
     }
     const lines = [
         `keel carve (${status.workstream}):`,
@@ -169,48 +177,6 @@ export function formatDoctorReport(report) {
         }
     } else {
         lines.push("  Repository:   (not inside a git repository)");
-    }
-    return lines.join("\n");
-}
-
-export function formatAdvisorReport(report) {
-    if (report.direct && !report.workstream) {
-        return "Work directly and verify the edit. This small change needs no new workstream or extra workers.";
-    }
-    const headerParts = [];
-    if (report.workstream) headerParts.push(`workstream: ${report.workstream}`);
-    headerParts.push(`forge: ${report.forge} | suggested PR strategy: ${report.suggestedStrategy}`);
-    const lines = [
-        `keel skill advisor (${headerParts.join(", ")})`,
-        `  Profile: ${report.profile} | Workers: ${report.workerMode} | Learn: ${report.teachMode}`,
-        `  Gates: ${report.gates.join(", ")}`,
-        `  Signals: ${report.detectedSignals.join(", ") || "none"}`,
-        `  Forge note: ${report.forgeNotes}`,
-    ];
-    if (report.unavailable.length) lines.push(`  Unavailable: ${report.unavailable.join(", ")}`);
-    for (const warning of report.warnings ?? []) lines.push(`  Inventory warning: ${warning}`);
-    for (const step of report.leanAutopilotChecklist) lines.push(`  - ${step}`);
-    if (report.specPhase?.length) {
-        lines.push("  Spec-Creation Skills:");
-        for (const item of report.specPhase) {
-            lines.push(`    - ${item.skill} [${item.source}]: ${item.why}`);
-        }
-    }
-    if (report.ticketPhase?.length) {
-        lines.push("  Per-Ticket Execution Skills (stamp into child kickoffs):");
-        for (const item of report.ticketPhase) {
-            lines.push(`    - ${item.skill} [${item.source}]: ${item.why}`);
-        }
-    }
-    if (report.optInHeavyGates?.length) {
-        lines.push("  Selective High-Rigor Gates (opt-in only where signal applies):");
-        for (const g of report.optInHeavyGates) {
-            lines.push(`    - ${g.skill} (${g.when}): ${g.why} Cost: ${g.cost}`);
-        }
-    }
-    if (report.skippedMethods?.length) {
-        lines.push("  Skipped methods:");
-        for (const item of report.skippedMethods) lines.push(`    - ${item.skill}: ${item.why}`);
     }
     return lines.join("\n");
 }

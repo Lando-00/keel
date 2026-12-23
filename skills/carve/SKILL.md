@@ -1,19 +1,19 @@
 ---
 name: carve
-description: "Split a prototype PR, spike branch, or oversized diff into 100%-accounted stacked or parallel PRs across GitHub and Azure DevOps."
-user-invocable: true
+description: "Split a prototype, spike branch or oversized PR into reviewable PRs. Use for 'split this prototype into PRs' or a change too big to review. GitHub and Azure DevOps."
+user-invocable: false
 metadata:
   author: Lando-00
-  version: 0.6.0
+  version: 0.7.0
 ---
 
 # Carve
 
-Load `keel_carve`, `keel_workstream`, `keel_advise_skills`, and `keel_worktree` via `tool_search_tool`. Consult [`references/carve-playbook.md`](references/carve-playbook.md) for split-hunk, bridge-shim, and rewrite patterns.
+Load `keel_carve`, `keel_workstream` and `keel_worktree` via `tool_search_tool`. Consult [`references/carve-playbook.md`](references/carve-playbook.md) for split-hunk, bridge-shim, and rewrite patterns.
 
 ## Step 1: Pin & Inventory Spike
 
-1. Open or load the active workstream in `keel_workstream`.
+1. Confirm which branch or PR is the prototype before changing any branch. Then open or load the active workstream in `keel_workstream`.
 2. Commit any working-tree spike edits onto `spike/<slug>` so the source SHA is immutable.
 3. Run `keel_carve` (`inventory`) against the prototype branch or PR.
 
@@ -30,7 +30,7 @@ Invoke `codebase-design` and `principle-sequence-verifiable-units`:
 
 ## Step 3: Build & Audit Slices
 
-Launch per-slice workers using [`../keel/references/execute-and-ship.md`](../keel/references/execute-and-ship.md). Inside each slice worker, run `keel_carve` (`audit`, `mode: "slice"`) alongside its **exit predicate** before opening the slice PR.
+Start each slice with `begin`, as in [Keel's build stage](../keel/SKILL.md). The `done` command in each ticket runs the slice audit along with its checks. Open PRs as described in [delivery](../keel/references/delivery.md).
 
 **Done when:** Every planned slice has an open PR, passes its `mode: "slice"` bleed/completeness audit, and passes its `rewrite` behavioral tests.
 
