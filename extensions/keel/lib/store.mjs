@@ -2343,7 +2343,7 @@ export async function resumeWorkstream(request) {
     const target = resolveTargetSlug(root, slug);
     const dir = workstreamDir(root, target);
     let ws = loadMergedWorkstream(root, target);
-    if (!ws) throw new Error("Select a workstream with /keel-workstream use <slug> before resuming.");
+    if (!ws) throw new Error(`No saved work is named '${target}'. Use /keel-status to find it.`);
     const audit = action === "audit";
     checkWake(ws, request);
     const external = { ...externalObservations, sessions: { ...externalObservations.sessions } };

@@ -1,6 +1,6 @@
 ---
 name: teach-me
-description: "Conversational codebase teaching via /keel-teach or /keel:teach-me. Routes App coordinators to one Learn child and teaches inline elsewhere."
+description: "Explain how this code or a running build works. Use when the user says 'teach me how this works', asks why it was built this way, or turns on Learn."
 user-invocable: true
 metadata:
   author: Lando-00
@@ -23,7 +23,7 @@ Teach only on request or Learn opt-in. Keep the repository read-only: do not edi
 
 ## 2. Teach Conversationally
 
-- Answer the learner's actual question first.
+- Answer the learner's actual question first. If there is none, briefly introduce the active workstream, then ask what they want to explore.
 - For broad topics, trace one concrete user action end to end, explain the key decision and tradeoff, then invite a follow-up or prediction.
 - Use `pstack:teach` (or `how` / `why`) when available and useful; otherwise inspect code and commit history directly.
 - Refresh relevant files, branches, and slice records on follow-up questions. Use the packet's slug, not another chat's active selection. Read worker revisions with `git show` rather than switching branches. Clearly distinguish planned, in-progress, and landed behavior.

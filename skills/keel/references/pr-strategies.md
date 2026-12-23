@@ -7,7 +7,7 @@ Keep one reviewable change together. Split by independent outcomes and risk, not
 | Signal | Strategy | PR Topology |
 | --- | --- | --- |
 | One clear behavior | `single-surgical` | `<base> -> feat/<slug>` (1 PR) |
-| Cross-layer uncertainty | `spike-then-carve` | Unmerged `spike/<slug>` -> `/keel-carve` -> reviewable PRs |
+| Cross-layer uncertainty | `spike-then-carve` | Unmerged `spike/<slug>` -> `carve` skill -> reviewable PRs |
 | Tangled target module where a seam makes the feature tiny | `prefactor-then-feature` | `01-refactor` (0 behavior change) -> `02-feature` |
 | Clear domain rules, separable end-to-end user increments | `tracer-slices` | Independent vertical slices or a verified stack |
 | Breaking rename, type, or schema cutover across callers | `expand-migrate-contract` | `01-expand` -> parallel migrations -> contract |
