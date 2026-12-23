@@ -1,7 +1,7 @@
 ---
 name: grill-docs
 description: "Settle a large or contested design before building: subagents answer what evidence can settle, and the user is asked only what is left."
-user-invocable: true
+user-invocable: false
 metadata:
   author: Lando-00
   version: 0.7.0

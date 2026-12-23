@@ -1,7 +1,7 @@
 ---
 name: teach-me
 description: "Explain how this code or a running build works. Use when the user says 'teach me how this works', asks why it was built this way, or turns on Learn."
-user-invocable: true
+user-invocable: false
 metadata:
   author: Lando-00
   version: 0.7.0

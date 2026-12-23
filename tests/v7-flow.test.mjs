@@ -34,7 +34,7 @@ test("claiming that tests passed does not finish a ticket", t => {
         sliceId: "a", attemptId: work.attemptId, expectedRevision: work.revision, noPush: true, review: "ok", outcome: "ok",
         evidencePath: "a.txt", checks: { testsPassed: true, codeReviewClean: true } }));
     assert.equal(claim.ok, false);
-    assert.match(claim.text, /has not seen these checks pass/);
+    assert.match(claim.text, /has not seen these pass/);
     assert.equal(ctx.done(work.worktreePath, "node", "check.mjs", "a.txt").ok, false);
     assert.notEqual(ctx.audit(), "complete");
 });

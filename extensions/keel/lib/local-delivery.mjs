@@ -81,7 +81,7 @@ export function checkSource(strategy, slice, record, digest) {
     if (!missing.length && !untested.length && (seen || tested)) return seen ? "observed" : "agent";
     if (strategy?.proof !== "observed" || record.attempt?.preflight?.launchMode === "remote") return "reported";
     const commands = [...missing.map(argv => `  check -- ${showCommand(argv)}`), ...untested.map(item => `  test ${item.id}   ${describeMissing(item)}`)];
-    throw new Error(`These have not passed on the current files. Run each with the Keel CLI from the ticket checkout, then finish again:\n${commands.join("\n")}`);
+    throw new Error(`Keel has not seen these pass on the current files. Run each with the Keel CLI from the ticket checkout, then finish again:\n${commands.join("\n")}`);
 }
 
 // Git skips files marked skip-worktree or assume-unchanged, so compare those directly.

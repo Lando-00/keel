@@ -1,7 +1,7 @@
 ---
 name: carve
 description: "Split a prototype, spike branch or oversized PR into reviewable PRs. Use for 'split this prototype into PRs' or a change too big to review. GitHub and Azure DevOps."
-user-invocable: true
+user-invocable: false
 metadata:
   author: Lando-00
   version: 0.7.0
