@@ -100,7 +100,7 @@ export function renderTestBrief({ ws, slice, item, checkout, headSha, evidenceDi
         ...(item.deployed ? [`Test the deployed service, not local code. First confirm that it is running ${headSha.slice(0, 12)}. If you cannot confirm that, the result is unclear.`] : []),
         ...(run ? [`A job is already running for this exact code: ${run}. Collect its result instead of starting another.`] : []),
         ...(guide ? [`How this project is tested: ${guide}`] : []),
-        "", "Choose your own method, and write any commands or scripts you need outside the checkout. Ask before using anything costly or shared, unless the project's testing guide allows it.",
+        "", "This brief is all you need. Choose your own method, and write any commands or scripts you need outside the checkout. Ask before using anything costly or shared, unless the project's testing guide allows it.",
         `If the test starts a long job, save its link or ID with: ${keelCommand(`test ${item.id} --cwd ${shellPath(checkout)} --run "<link or ID>"`)}`,
         `Save proof such as responses, logs or screenshots in ${evidenceDir}. Leave out secrets.`,
         ...renderRequest(ws.request),
