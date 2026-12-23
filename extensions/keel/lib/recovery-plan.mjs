@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { auditCompletion } from "./completion.mjs";
+import { redact } from "./request.mjs";
 
 function fingerprint(value) {
     const json = JSON.stringify(value, (key, item) => {
@@ -54,9 +55,7 @@ export function planResume(snapshot) {
 }
 
 function line(value) {
-    return String(value ?? "unknown").replace(/\s+/g, " ").trim()
-        .replace(/\b(?:bearer\s+|(?:password|token|secret|api[_-]?key)\s*[:=]\s*)\S+/gi, "[redacted]")
-        .replace(/\b(?:gh[pousr]_|github_pat_|sk-)[\w-]+/g, "[redacted]");
+    return redact(String(value ?? "unknown").replace(/\s+/g, " ").trim());
 }
 
 export function renderResume(snapshot) {

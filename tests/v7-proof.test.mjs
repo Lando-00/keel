@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
+import { redact } from "../extensions/keel/lib/request.mjs";
 import { dispatchWorkstreamTool } from "../extensions/keel/lib/tools.mjs";
 import { isLocalTest } from "../extensions/keel/lib/weak-check.mjs";
 import { edit, repo, slice } from "./v7-fixtures.mjs";
@@ -136,6 +137,8 @@ test("opening a goal that matches unfinished work offers to continue it", async 
     assert.equal(existsSync(join(ctx.main, ".git", "keel", "workstreams", "add-saved-searches")), false);
     assert.match(await open("Add saved searches", { separate: true }), /Add saved searches/);
     assert.match(await open("Export invoices"), /Export invoices/);
+    assert.match(await open("修复登录"), /修复登录/);
+    assert.match(await open("添加搜索"), /添加搜索/, "titles without Latin letters stay separate");
 });
 
 test("a test that also passes on the old code is flagged, a real one is not", t => {
@@ -177,4 +180,64 @@ test("a long job survives a restart and is collected, not started again", t => {
     assert.ok(report(ctx, dir).ok);
     edit(dir, "a", "new code\n");
     assert.doesNotMatch(ctx.keel(dir, "test", "reads-well").text, /job\/42/);
+});
+
+test("an answer only counts for the question it was asked", t => {
+    const ctx = repo(t);
+    const reported = { proof: "reported" };
+    ctx.plan([slice("a", { verificationCmds: [], prove: [item()] })], reported);
+    const { worktreePath: dir } = ctx.begin();
+    edit(dir, "a");
+    assert.match(ctx.done(dir).text, /not tested on the current files/, "trusting reported commands does not waive an agent test");
+    ctx.keel(dir, "test", "reads-well");
+    assert.ok(report(ctx, dir).ok);
+    ctx.keel(ctx.main, "workitem", "set_strategy", "demo", "--json", JSON.stringify({ reason: "Reworded", slices: [slice("a", { verificationCmds: [], prove: [item({ what: "The text is in French" })] })] }));
+    assert.match(ctx.done(dir).text, /in French\): not tested/);
+});
+
+test("a hand-edited merge must be tested again before the PR counts as merged", t => {
+    const ctx = repo(t);
+    ctx.plan([slice("a", { noPush: false })]);
+    const { worktreePath: dir, branch } = ctx.begin();
+    edit(dir, "a");
+    commit(ctx, dir);
+    assert.ok(ctx.done(dir, "node", "check.mjs", "a.txt").ok);
+    const update = fields => ctx.keel(ctx.main, "workitem", "update_slice", "demo", "--json", JSON.stringify({ sliceId: "a", coordinator: true,
+        expectedRevision: JSON.parse(ctx.keel(ctx.main, "workitem", "json", "demo").out).sliceRecords.a.revision, ...fields }));
+    assert.ok(update({ state: "pr_open", prNumber: 1 }).ok);
+    ctx.git(ctx.main, "merge", "-q", "--no-ff", "--no-commit", branch);
+    edit(ctx.main, "a", "new, edited in the merge\n");
+    commit(ctx, ctx.main);
+    const landedSha = ctx.git(ctx.main, "rev-parse", "HEAD");
+    assert.match(update({ state: "merged", landedSha }).text, /edited while merging.*a\.txt/);
+    ctx.git(dir, "merge", "-q", "--ff-only", landedSha);
+    assert.ok(ctx.keel(dir, "check", "--", "node", "check.mjs", "a.txt").ok);
+    const merged = update({ state: "merged", landedSha });
+    assert.ok(merged.ok, merged.text);
+    assert.equal(audit(ctx).status, "complete");
+});
+
+test("comparing with the old code never touches installed packages or runs other scripts", t => {
+    const ctx = repo(t);
+    writeFileSync(join(ctx.main, ".gitignore"), "node_modules/\n");
+    writeFileSync(join(ctx.main, "a.test.mjs"), 'import { readFileSync, writeFileSync } from "node:fs";\nimport "dep";\nwriteFileSync("node_modules/cache.txt", readFileSync("a.txt"));\n');
+    commit(ctx, ctx.main);
+    ctx.plan([slice("a", { verificationCmds: ["node --test a.test.mjs"] })]);
+    const { worktreePath: dir } = ctx.begin();
+    edit(dir, "a");
+    mkdirSync(join(dir, "node_modules", "dep"), { recursive: true });
+    writeFileSync(join(dir, "node_modules", "dep", "package.json"), '{ "name": "dep", "main": "index.js" }');
+    writeFileSync(join(dir, "node_modules", "dep", "index.js"), "");
+    assert.match(ctx.keel(dir, "check", "--", "node", "--test", "a.test.mjs").text, /also passes without your change/);
+    assert.equal(readFileSync(join(dir, "node_modules", "cache.txt"), "utf8"), "new\n");
+    assert.ok(existsSync(join(dir, "node_modules", "dep", "index.js")));
+    assert.ok(!isLocalTest(["node", "publish.mjs", "tests/manifest.json"]));
+});
+
+test("common secret shapes are removed, ordinary words are not", () => {
+    for (const text of ['{"password":"hunter2x"}', "https://x.invalid/?access_token=hunter2x", "https://me:hunter2x@x.invalid", "Authorization: Bearer hunter2x", "api_key = 'hunter2x'"]) {
+        assert.doesNotMatch(redact(text), /hunter2x/, text);
+    }
+    const plain = "Tokens expire after 5 minutes. The key idea: keep max_tokens: 20.";
+    assert.equal(redact(plain), plain);
 });

@@ -4,7 +4,7 @@ import { canonicalComparePath, gitFixed, isValidGitOid, runCommand } from "./com
 import { pathsOutsideFence } from "./fencing.mjs";
 import { missingChecks, showCommand } from "./checks.mjs";
 import { describeMissing, missingTests, unproven } from "./proof.mjs";
-import { changedObjects, commitHas, fingerprintLocal, formatHandoff, keptReceipt, localEvidence, localEvidenceStatus, reusableEvidence, retryDecision, untestedInCommit } from "./evidence.mjs";
+import { changedObjects, commitHas, fingerprintLocal, formatHandoff, keptReceipt, localEvidence, localEvidenceStatus, ownedDigest, ownedDigestAt, reusableEvidence, retryDecision, untestedInCommit } from "./evidence.mjs";
 import { normalizeRecord, transition } from "./state-machine.mjs";
 
 export function recordRetry(slice, record, request) {
@@ -74,14 +74,14 @@ function sameCheckout(record, observation) {
 }
 
 /** Says how this exact source was proven: checks Keel saw, tests an agent ran with evidence, or only a report. */
-export function checkSource(strategy, slice, record, digest) {
+export function checkSource(strategy, slice, record, digest, storeDir) {
     const missing = missingChecks(slice, record.runs, digest);
     const seen = record.runs?.some(run => run.exitCode === 0 && run.digest === digest) === true;
-    const untested = missingTests(slice, record, digest);
+    const untested = missingTests(slice, record, digest, storeDir);
     const tested = Boolean(slice.prove?.length) && !untested.length;
     if (!missing.length && !untested.length && (seen || tested)) return seen ? "observed" : "agent";
-    if (strategy?.proof !== "observed" || record.attempt?.preflight?.launchMode === "remote") return "reported";
-    const commands = [...missing.map(argv => `  check -- ${showCommand(argv)}`), ...untested.map(item => `  test ${item.id}   ${describeMissing(item)}`)];
+    if (record.attempt?.preflight?.launchMode === "remote" || (strategy?.proof !== "observed" && !untested.length)) return "reported";
+    const commands = [...(strategy?.proof === "observed" ? missing : []).map(argv => `  check -- ${showCommand(argv)}`), ...untested.map(item => `  test ${item.id}   ${describeMissing(item)}`)];
     throw new Error(`Keel has not seen these pass on the current files. Run each with the Keel CLI from the ticket checkout, then finish again:\n${commands.join("\n")}`);
 }
 
@@ -136,7 +136,7 @@ export async function finishLocal(slice, record, observation, request, { strateg
     const baseSha = await localBase({ cwd, record, baseBranch });
     const previous = record.localCompletion;
     const proof = await localEvidence({ cwd, storeDir, slice, baseSha, attemptId, proof: request, previous });
-    proof.checksSource = checkSource(strategy, slice, record, proof.digest);
+    proof.checksSource = checkSource(strategy, slice, record, proof.digest, storeDir);
     // Repeating a finished report is harmless, even beside someone's unrelated edits.
     if (observation.dirty !== false && reusableEvidence(previous, proof)) return record;
     const outside = await outsideChanges(cwd, slice, baseSha);
@@ -145,6 +145,7 @@ export async function finishLocal(slice, record, observation, request, { strateg
     const { manifest } = await fingerprintLocal({ cwd, slice, baseSha });
     const uncommitted = committed ? await untestedInCommit({ cwd, slice, manifest }) : [];
     proof.files = await changedObjects({ cwd, slice, manifest, baseSha });
+    proof.owned = await ownedDigest({ cwd, slice, manifest });
     proof.headSha = committed && !uncommitted.length ? observation.headSha : null;
     if (reusableEvidence(previous, proof) && (previous.headSha ?? null) === proof.headSha) return record;
     if (needsCommit.length && !proof.headSha) {
@@ -160,8 +161,8 @@ export async function finishLocal(slice, record, observation, request, { strateg
     return normalizeRecord({ ...next, localCompletion: proof, handoff });
 }
 
-/** Files the ticket owns that a merge into the base branch changed from the tested version, for example in a conflict. */
-async function changedByMerge(cwd, slice, head, target) {
+/** The merge that brought a commit into the base branch, and the ticket's files it changed from the tested version. */
+export async function mergeChanges(cwd, slice, head, target) {
     const list = await runCommand("git", ["--no-optional-locks", "rev-list", "--merges", "--topo-order", "--reverse", "--ancestry-path", "--parents", `${head}..${target}`], { cwd });
     if (!list.ok || list.stdoutTruncated) throw new Error("Cannot read how this work was merged.");
     for (const line of list.stdout.split("\n").filter(Boolean)) {
@@ -171,9 +172,19 @@ async function changedByMerge(cwd, slice, head, target) {
         if (!diff.ok || diff.stdoutTruncated) throw new Error("Cannot read how this work was merged.");
         const paths = diff.stdout.split("\0").filter(Boolean);
         const others = new Set(pathsOutsideFence(slice, paths));
-        return paths.filter(path => !others.has(path));
+        return { merge, paths: paths.filter(path => !others.has(path)) };
     }
-    return [];
+    return { merge: null, paths: [] };
+}
+
+const changedByMerge = async (...args) => (await mergeChanges(...args)).paths;
+
+/** The ticket's files that someone edited while merging. A merge Git can do alone is not an edit. */
+export async function editedInMerge(cwd, slice, head, target) {
+    const { merge, paths } = await mergeChanges(cwd, slice, head, target);
+    if (!paths.length) return [];
+    const auto = await runCommand("git", ["merge-tree", "--write-tree", `${merge}^1`, `${merge}^2`], { cwd });
+    return auto.ok && auto.stdout.trim() === await rev(cwd, `${merge}^{tree}`) ? [] : paths;
 }
 
 async function unownedCommits(cwd, slice, from, to) {
@@ -189,7 +200,7 @@ async function observeCompletion({ ws, slice, record, observed, storeDir, repo, 
     const landed = { localStatus: "current", localLanded: true, localReady: true, problems: [] };
     const land = async sha => (await changedByMerge(repo, slice, sha, target)).length ? stale : landed;
     if (done.status !== "current") return stale;
-    if (["observed", "agent"].includes(done.checksSource) && unproven({ storeDir, slice, record, digest: done.digest }).length) return stale;
+    if (unproven({ storeDir, slice, record, digest: done.digest, commands: ["observed", "agent"].includes(done.checksSource) }).length) return stale;
     if (!await keptReceipt(storeDir, done)) return stale;
     const head = observed.headSha;
     // The merged branch must hold exactly what was tested. Later commits on it were not.
@@ -201,7 +212,7 @@ async function observeCompletion({ ws, slice, record, observed, storeDir, repo, 
     if (!sameCheckout(record, observed)) {
         // Without a checkout, look for the exact finished files on the branch, or in the base branch once that is gone.
         const at = head ?? target;
-        if (!repo || !at || at === done.baseSha || !await commitHas(repo, at, done.files) || !await descends(repo, at, target) ||
+        if (!repo || !at || at === done.baseSha || !await commitHas(repo, at, done.files) || (done.owned && await ownedDigestAt(repo, slice, at) !== done.owned) || !await descends(repo, at, target) ||
             (head && (await unownedCommits(repo, slice, done.baseSha, head)).length)) return stale;
         return land(at);
     }
@@ -223,8 +234,8 @@ export async function observeLocal(ws, observations, storeDir) {
         const observed = observations.slices[slice.sliceId];
         if (!observed) continue;
         const { source, sourceDigest } = record?.checks ?? {};
-        if (record?.verification === "passed" && record.pr !== "merged" && ["observed", "agent"].includes(source) && sourceDigest) {
-            const missing = unproven({ storeDir, slice, record, digest: sourceDigest });
+        if (record?.verification === "passed" && record.pr !== "merged" && sourceDigest) {
+            const missing = unproven({ storeDir, slice, record, digest: sourceDigest, commands: ["observed", "agent"].includes(source) });
             if (missing.length) observed.checksOutdated = missing;
         }
         if (!record?.localCompletion) continue;

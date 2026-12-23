@@ -252,8 +252,8 @@ export function gitFixed(cwd, args) {
         if (fixed.size >= 32) fixed.delete(fixed.keys().next().value);
         const answer = runCommand("git", ["--no-optional-locks", ...args], { cwd });
         fixed.set(key, answer);
-        // Exit code 1 is a real "no". Anything else may be temporary.
-        answer.then(({ ok, code, stdoutTruncated }) => { if ((!ok && code !== 1) || stdoutTruncated) fixed.delete(key); });
+        // A "no" can change: fetching older history can reveal that one commit does descend from another.
+        answer.then(({ ok, stdoutTruncated }) => { if (!ok || stdoutTruncated) fixed.delete(key); });
     }
     return fixed.get(key);
 }

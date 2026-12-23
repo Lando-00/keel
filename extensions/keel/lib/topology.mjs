@@ -76,7 +76,10 @@ const identities = new Map();
 
 function recent(startDir) {
     const known = identities.get(startDir);
-    return known && Date.now() - known.at < IDENTITY_MS ? known : null;
+    if (!known || Date.now() - known.at >= IDENTITY_MS) return null;
+    // Someone may have created a repository inside this one since then.
+    const moved = existsSync(join(startDir, ".git")) !== (canonicalComparePath(startDir) === canonicalComparePath(known.identity.currentCheckoutRoot));
+    return moved ? null : known;
 }
 
 /** Where this repository lives, without its worktrees. Use resolveRepoTopology when you need those. */

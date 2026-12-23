@@ -171,6 +171,24 @@ export async function changedObjects({ cwd, slice, manifest, baseSha }) {
         .filter(([path, oid]) => (before.get(path) ?? null) !== oid);
 }
 
+const regular = files => hash(JSON.stringify(files.sort(([a], [b]) => a < b ? -1 : 1)));
+
+/** Fingerprints every file the ticket owns, changed or not, as Git would commit it. */
+export async function ownedDigest({ cwd, slice, manifest }) {
+    const inputs = new Set(pathsOutsideFence(slice, manifest.map(entry => entry.path)));
+    return regular([...await gitObjects(cwd, manifest.filter(entry => entry.hash && !inputs.has(entry.path)))]);
+}
+
+/** The same fingerprint for a commit. */
+export async function ownedDigestAt(cwd, slice, sha) {
+    const files = (await gitPaths(cwd, "ls-tree", "-r", "-z", sha)).filter(line => line.startsWith("100")).map(line => {
+        const tab = line.indexOf("\t");
+        return [line.slice(tab + 1), line.slice(0, tab).split(" ")[2]];
+    });
+    const others = new Set(pathsOutsideFence(slice, files.map(([path]) => path)));
+    return regular(files.filter(([path]) => !others.has(path)));
+}
+
 export async function commitHas(cwd, sha, files) {
     if (!files?.length) return false;
     const committed = await treeFiles(cwd, sha);

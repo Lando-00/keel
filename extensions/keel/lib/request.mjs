@@ -5,10 +5,12 @@ const MAX_TOTAL = 60_000;
 
 export function redact(text) {
     return String(text)
-        .replace(/\b(?:bearer\s+|(?:password|passwd|token|secret|api[_-]?key)\s*[:=]\s*)\S+/gi, "[redacted]")
+        .replace(/\bbearer\s+[^\s"']+/gi, "[redacted]")
+        .replace(/(\/\/[^\s/:@]+:)[^\s/@]+@/g, "$1[redacted]@")
+        .replace(/([?&](?:sig|signature|code|key|auth|x-amz-[a-z-]+)=)[^&#\s"']+/gi, "$1[redacted]")
+        .replace(/((?:password|passwd|pwd|token|secret|credential|api[_-]?key|access[_-]?key|authorization)["']?\s*[:=]\s*)("[^"\n]*"|'[^'\n]*'|[^\s"'&,;}\]]+)/gi, "$1[redacted]")
         .replace(/\b(?:gh[pousr]_|github_pat_|sk-|xox[abps]-|AKIA)[\w-]{8,}/g, "[redacted]");
 }
-
 /** Picks messages a person typed. Hosts, skills, other agents and autopilot also produce user messages. */
 export function humanMessages(events = []) {
     return events.filter(({ type, agentId, data }) => type === "user.message" && !agentId && typeof data?.content === "string" &&

@@ -268,11 +268,11 @@ export async function finishWork({ cwd = process.cwd(), summary, review, limits,
     }
     const found = await locateWorker({ cwd });
     await requireReady(found);
-    const { ws, slice, record, checkout } = found;
+    const { ws, slice, record, checkout, storeDir } = found;
     const baseSha = await testedBase(found);
     const { digest } = await fingerprintLocal({ cwd: checkout, slice, baseSha });
     const waiting = missingChecks(slice, record.runs, digest);
-    const untested = missingTests(slice, record, digest);
+    const untested = missingTests(slice, record, digest, storeDir);
     const run = record.runs?.findLast(item => item.exitCode === 0 && item.digest === digest);
     const test = record.tests?.findLast(item => item.result === "pass" && item.digest === digest);
     if (waiting.length || untested.length || !(run || (slice.prove?.length && test))) {

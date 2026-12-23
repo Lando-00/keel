@@ -27,37 +27,36 @@ export function normalizeTests(raw, sliceId) {
     });
 }
 
-const newest = (record, id, digest) => record?.tests?.findLast(item => item.id === id && item.digest === digest);
+// A result answers the question that was asked. If the question changed, it is not an answer any more.
+const newest = (record, item, digest) => record?.tests?.findLast(test => test.id === item.id && test.what === item.what && test.digest === digest);
 
-/** Required tests with no passing result on this exact source. The newest result counts. */
-export function missingTests(slice, record, digest) {
-    return (slice.prove ?? []).map(item => ({ ...item, last: newest(record, item.id, digest) }))
-        .filter(({ last, by, deployed }) => last?.result !== "pass" || (by === "independent" && last.by !== "independent") || (deployed && !last.build));
+const kept = (storeDir, last) => [last.receipt, ...last.evidence].every(item => {
+    if (item.url) return true;
+    try { return hash(readFileSync(join(storeDir, item.path))) === item.sha256; } catch { return false; }
+});
+
+/** Required tests with no passing result on this exact source. The newest result counts. Pass storeDir to check the evidence too. */
+export function missingTests(slice, record, digest, storeDir) {
+    return (slice.prove ?? []).map(item => ({ ...item, last: newest(record, item, digest) }))
+        .map(item => ({ ...item, lost: Boolean(storeDir && item.last && !kept(storeDir, item.last)) }))
+        .filter(({ last, by, deployed, lost }) => lost || last?.result !== "pass" || (by === "independent" && last.by !== "independent") || (deployed && !last.deployed));
 }
 
 export function passedTests(slice, record, digest) {
     const missing = new Set(missingTests(slice, record, digest).map(item => item.id));
-    return (slice.prove ?? []).filter(item => !missing.has(item.id)).map(item => ({ ...item, last: newest(record, item.id, digest) }));
+    return (slice.prove ?? []).filter(item => !missing.has(item.id)).map(item => ({ ...item, last: newest(record, item, digest) }));
 }
 
-const why = ({ last }) => !last ? "not tested on the current files" : last.result === "fail" ? `failed: ${last.actual}`
+const why = ({ last, lost }) => lost ? "its evidence is missing or changed" : !last ? "not tested on the current files" : last.result === "fail" ? `failed: ${last.actual}`
     : last.result === "unclear" ? `could not tell: ${last.actual}` : "needs a different kind of test";
 
 export const describeMissing = item => `${item.id} (${item.what}): ${why(item)}`;
 
-/** Everything the plan still needs for this source, including evidence that has since been lost or changed. */
-export function unproven({ storeDir, slice, record, digest }) {
-    const lost = passedTests(slice, record, digest).filter(({ last }) => ![last.receipt, ...last.evidence].every(item => {
-        if (item.url) return true;
-        try { return hash(readFileSync(join(storeDir, item.path))) === item.sha256; } catch { return false; }
-    }));
-    return [
-        ...missingChecks(slice, record.runs, digest).map(showCommand),
-        ...missingTests(slice, record, digest).map(describeMissing),
-        ...lost.map(item => `${item.id} (${item.what}): its evidence is missing or changed`),
-    ];
+/** Everything the plan still needs for this source. Agent tests stay required even when commands are only reported. */
+export function unproven({ storeDir, slice, record, digest, commands = true }) {
+    return [...(commands ? missingChecks(slice, record.runs, digest).map(showCommand) : []),
+        ...missingTests(slice, record, digest, storeDir).map(describeMissing)];
 }
-
 /** What a new plan no longer asks of a ticket that has already started. */
 export function relaxations(before, after) {
     if (!after) return { tests: ["the whole ticket"], commands: [] };
@@ -74,7 +73,10 @@ export function relaxations(before, after) {
 }
 
 function readEvidence(value, cwd) {
-    if (/^https?:\/\//i.test(value)) return { url: redact(value) };
+    if (/^https?:/i.test(value)) {
+        if (!URL.canParse(value) || !new URL(value).hostname) throw new Error(`Evidence '${value}' is not a complete link.`);
+        return { url: redact(value) };
+    }
     const path = resolve(cwd, value);
     const stat = lstatSync(path, { throwIfNoEntry: false });
     if (!stat?.isFile() || !stat.size) throw new Error(`Evidence '${value}' is not a file with content. Pass a file or a link.`);
@@ -106,7 +108,7 @@ export function checkReport({ item, started, digest, report, cwd }) {
     return {
         entry: { id: item.id, what: item.what, by: item.by, result, digest, headSha: started.headSha, startedAt: started.at,
             how: clean(how), expected: clean(expected), actual: clean(actual), where: clean(where) ?? "this checkout",
-            ...(text(build) ? { build: build.toLowerCase() } : {}), ...(text(tester) ? { tester: clean(tester) } : {}) },
+            ...(text(build) ? { build: clean(build) } : {}), ...(item.deployed ? { deployed: true } : {}), ...(text(tester) ? { tester: clean(tester) } : {}) },
         files: evidence.map(value => readEvidence(value, cwd)),
     };
 }

@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
     closeSync,
     existsSync,
@@ -17,7 +17,7 @@ import { isDeepStrictEqual } from "node:util";
 
 import { adviseSkills, eligibleRecommendations } from "./advisor.mjs";
 import { assertCheckOnly, plannedChecks, trimRuns } from "./checks.mjs";
-import { assertValidGitRef, assertValidSlug, canonicalComparePath, isValidGitOid, runCommand } from "./command.mjs";
+import { assertValidGitRef, assertValidSlug, canonicalComparePath, isValidGitOid, isValidSlug, runCommand } from "./command.mjs";
 import { auditFence, ownershipDelta, validateDispatchPolicy, validateParallelFileFencing } from "./fencing.mjs";
 import { assertScopedFiles, checkWorker, inspectLaunch, observeRemoteTip, reservedCheckout } from "./preflight.mjs";
 import { provenance } from "./provenance.mjs";
@@ -26,9 +26,9 @@ import { computeFrontier, resolveSliceBase, validateSliceGraph } from "./frontie
 import { resolveRunPolicy } from "./run-policy.mjs";
 import { planResume, renderResume } from "./recovery-plan.mjs";
 import { auditCompletion } from "./completion.mjs";
-import { checkSource, finishLocal, observeLocal, recordRetry } from "./local-delivery.mjs";
+import { checkSource, editedInMerge, finishLocal, localBase, observeLocal, recordRetry } from "./local-delivery.mjs";
 import { untestedInCommit, fingerprintLocal } from "./evidence.mjs";
-import { hashEvidence, normalizeTests, relaxations } from "./proof.mjs";
+import { hashEvidence, normalizeTests, relaxations, unproven } from "./proof.mjs";
 import { mergeRequest, redact } from "./request.mjs";
 import { renderTicket } from "./ticket.mjs";
 import { observeGit, reconcile } from "./reconcile.mjs";
@@ -221,13 +221,15 @@ async function withFileLock(lockPath, fn, { timeoutMs } = {}) {
 }
 
 function slugify(text, fallback = "workitem") {
-    const cleaned = String(text || "")
+    const slug = String(text || "")
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, "-")
         .replace(/^-+|-+$/g, "")
         .slice(0, 48)
         .replace(/-+$/g, "");
-    return cleaned && /^[a-z0-9]/.test(cleaned) ? cleaned : fallback;
+    if (isValidSlug(slug)) return slug;
+    // A title with no Latin letters still needs its own name.
+    return /[\p{L}\p{N}]/u.test(text ?? "") ? `${fallback}-${createHash("sha256").update(text).digest("hex").slice(0, 8)}` : fallback;
 }
 
 function readActiveSlug(storeRoot) {
@@ -1810,7 +1812,7 @@ export async function updateSliceStatus({
                     throw new Error(`The commit does not contain the tested version of: ${missing.join(", ")}. Git may be ignoring these files. Commit them (git add -f if needed), then finish again.`);
                 }
                 sourceDigest = digest;
-                checksSource = checkSource(preWs.strategy, preSlice, preRec, digest);
+                checksSource = checkSource(preWs.strategy, preSlice, preRec, digest, dir);
             }
         }
     }
@@ -1901,7 +1903,17 @@ export async function updateSliceStatus({
                     liveSlice.baseSha === currentNorm.baseSha ||
                     (liveSlice.landingConfirmed === true &&
                         (await isGitAncestor(cwd, currentNorm.baseSha, landedSha)));
-                const landedHead = !liveSlice.headSha && liveSlice.landingConfirmed === true &&
+                const edited = liveSlice.landingConfirmed === true && await isGitAncestor(cwd, currentNorm.headSha, landedSha)
+                    ? await editedInMerge(cwd, plannedSlice, currentNorm.headSha, landedSha) : [];
+                if (edited.length) {
+                    // The merged result counts once its own checks have passed in the ticket's checkout.
+                    const tree = liveSlice.headSha === landedSha && liveSlice.dirty === false ? liveSlice.worktreePath : null;
+                    const digest = tree && (await fingerprintLocal({ cwd: tree, slice: plannedSlice, baseSha: landedSha })).digest;
+                    if (!tree || unproven({ storeDir: dir, slice: plannedSlice, record: currentNorm, digest }).length) {
+                        throw new Error(`These files were edited while merging, after they were tested: ${edited.join(", ")}. In the ticket's checkout, run git merge --ff-only ${landedSha.slice(0, 12)}, run its checks again, then record the merge.`);
+                    }
+                }
+                const landedHead = edited.length > 0 || !liveSlice.headSha && liveSlice.landingConfirmed === true &&
                     await isGitAncestor(cwd, currentNorm.headSha, landedSha);
                 return {
                     targetBranch: ws.baseBranch,
@@ -2239,10 +2251,27 @@ function checkWake(ws, request) {
     }
 }
 
+/** Drops saved test jobs that were started for older code. */
+async function withCurrentJobs(ws, sliceId) {
+    const record = ws.sliceRecords[sliceId];
+    if (!Object.values(record?.testing ?? {}).some(item => item.run)) return record;
+    try {
+        const slice = ws.strategy.slices.find(s => s.sliceId === sliceId);
+        const cwd = record.worktreePath;
+        const baseSha = slice.noPush ? await localBase({ cwd, record, baseBranch: ws.baseBranch }) : record.baseSha ?? record.attempt.baseSha;
+        const { digest } = await fingerprintLocal({ cwd, slice, baseSha });
+        return { ...record, testing: Object.fromEntries(Object.entries(record.testing).filter(([, item]) => item.digest === digest)) };
+    } catch {
+        return { ...record, testing: {} };
+    }
+}
+
 /** Describes running tickets with a local checkout, so a new agent can carry on in place. */
 async function unfinishedCheckouts(root, slug, ws, held) {
     const result = [];
+    const records = { ...ws.sliceRecords };
     for (const { sliceId } of held) {
+        records[sliceId] = await withCurrentJobs(ws, sliceId);
         const { worktreePath, branch, attempt } = ws.sliceRecords[sliceId];
         if (!worktreePath || !existsSync(worktreePath)) continue;
         const [status, ahead, last] = await Promise.all([
@@ -2258,7 +2287,7 @@ async function unfinishedCheckouts(root, slug, ws, held) {
         });
     }
     if (result.length === 1) {
-        result[0].ticket = renderTicket({ ws, target: "slice", record: ws.sliceRecords[result[0].sliceId],
+        result[0].ticket = renderTicket({ ws, target: "slice", record: records[result[0].sliceId],
             slice: ws.strategy.slices.find(s => s.sliceId === result[0].sliceId) });
     }
     return result;
@@ -2565,6 +2594,6 @@ export async function buildHandoffPacket({
     if (normalizedTarget === "slice" && sliceId && !plannedSlice) {
         throw new Error(`Slice '${sliceId}' is not defined in workstream '${ws.slug}'. Defined: ${(ws.strategy?.slices ?? []).map(s => s.sliceId).join(", ") || "none"}.`);
     }
-    return renderTicket({ ws, target: normalizedTarget, slice: plannedSlice, record: ws.sliceRecords[sliceId], carvePlan, carveInventory });
+    return renderTicket({ ws, target: normalizedTarget, slice: plannedSlice, record: await withCurrentJobs(ws, sliceId), carvePlan, carveInventory });
 }
 export { initTrackerAndDomainDocs };

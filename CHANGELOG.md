@@ -15,7 +15,7 @@
 **Proving what a command cannot**
 
 - A ticket can ask an agent to test something, such as a deployed service or a screen, and hand in evidence. It can require a fresh agent or a deployed build of the exact commit.
-- "Could not tell" never passes. Editing the code or losing the evidence reopens the ticket.
+- "Could not tell" never passes. Editing the code or losing the evidence reopens the ticket, until its PR merges.
 - Long jobs survive a restart. Their link is saved and the result is collected later.
 - Keel points out a new test that also passes on the old code.
 - The audit lists agent-tested results, weak tests and any required proof that was dropped after work started.
@@ -52,7 +52,7 @@
 **Fixes**
 
 - Staged content that nobody tested no longer counts as complete.
-- A merge must contain the verified work. Unrelated commits were accepted.
+- A merge must contain the verified work. Unrelated commits were accepted. If someone edited the tested files while merging, they are tested again first.
 - Verification requires a branch built on the target it names.
 - Files hidden with `skip-worktree` or `assume-unchanged` are included in ownership checks.
 - Changing the files of a verified ticket is refused.

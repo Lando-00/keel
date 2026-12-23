@@ -52,7 +52,7 @@ function freshness(record, observation, base) {
     if (base.branch !== record.targetBranch || base.baseSha !== record.baseSha) return "stale";
     if (!record.branch || !observation || observation.problems?.length) return "unknown";
     if (observation.pr != null && observation.pr !== record.pr) return "stale";
-    if (observation.dirty === true) return "stale";
+    if (observation.dirty === true || observation.checksOutdated) return "stale";
     for (const key of ["branch", "targetBranch", "baseSha", "headSha"]) {
         if (!observation[key]) return "unknown";
         if (record[key] !== observation[key]) return "stale";
