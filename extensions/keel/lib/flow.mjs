@@ -1,13 +1,13 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { canonicalComparePath, isValidSlug, runCommand } from "./command.mjs";
 import { isPlanned, missingChecks, plannedChecks, runCheck, showCommand } from "./checks.mjs";
 import { auditCarve } from "./carve.mjs";
-import { fingerprintLocal, untestedInCommit } from "./evidence.mjs";
+import { changedObjects, fingerprintLocal, untestedInCommit } from "./evidence.mjs";
 import { localBase, outsideChanges } from "./local-delivery.mjs";
 import {
-    amendOwnership, buildHandoffPacket, claimSlice, computeWorkstreamFrontier, getWorkstream, locateWorker, recordCheckRun, recordTestResult, recordTestStart,
+    amendOwnership, buildHandoffPacket, claimSlice, computeWorkstreamFrontier, getWorkstream, locateWorker, recordCheckRun, recordTestResult, recordTestStart, recordTogether,
     recordWorkerEvidence, releaseSlice, resumeWorkstream, updateSliceStatus,
 } from "./store.mjs";
 import { checkReport, describeMissing, missingTests } from "./proof.mjs";
@@ -227,31 +227,49 @@ export async function proveWork({ cwd = process.cwd(), testId, ...report } = {})
         : `Recorded: ${testId} ${entry.result === "fail" ? "failed" : "is unclear"}. The ticket cannot finish until a new test of it passes.` };
 }
 
+/** Files named in the command that existed before this ticket and that it changed. */
+async function editedSince({ named, ...source }) {
+    const before = await runCommand("git", ["ls-tree", "-r", "--name-only", "-z", source.baseSha], { cwd: source.cwd });
+    const existed = new Set(before.stdout.split("\0"));
+    return (await changedObjects(source)).map(([path]) => path).filter(path => named.has(path) && existed.has(path));
+}
+
 /** Runs one check in the ticket's checkout and records what happened. */
 export async function checkWork({ cwd = process.cwd(), argv, timeoutMs, echo } = {}) {
     if (!argv?.length) throw new Error("Pass the check after --, for example: check -- node --test");
     const { ws, slice, record, checkout, baseSha } = await readyToTest(cwd);
     const source = () => fingerprintLocal({ cwd: checkout, slice, baseSha });
-    const { digest: before } = await source();
+    const times = manifest => JSON.stringify(manifest.map(({ path }) => lstatSync(join(checkout, path), { throwIfNoEntry: false })?.mtimeMs ?? null));
+    const { digest: before, manifest: first } = await source();
+    const written = times(first);
     const result = await runCheck(argv, { cwd: checkout, timeoutMs, echo });
     const after = await source();
+    const same = (record.runs ?? []).filter(item => showCommand(item.argv) === showCommand(argv));
     const changed = after.digest !== before;
-    const run = { argv, exitCode: result.exitCode, digest: changed ? null : before, durationMs: result.durationMs, planned: isPlanned(slice, argv) };
-    if (run.planned && result.exitCode === 0 && !changed) {
-        // A failure earlier in this ticket already shows the check can tell the difference.
-        const earlier = (record.runs ?? []).filter(item => showCommand(item.argv) === showCommand(argv));
-        const known = earlier.some(item => item.exitCode) ? false : earlier.find(item => item.digest === before && item.weak !== undefined)?.weak;
+    // Someone may have edited a file and put it back, so the check saw something else. If it happens every time, the check does it.
+    const rewrote = !changed && times(after.manifest) !== written;
+    const unsettled = rewrote && !same.at(-1)?.rewrote;
+    const run = { argv, exitCode: result.exitCode, digest: changed || unsettled ? null : before, durationMs: result.durationMs, planned: isPlanned(slice, argv),
+        ...(rewrote ? { rewrote } : {}) };
+    if (run.planned && result.exitCode === 0 && run.digest) {
+        // The program or script itself. Later arguments are its data.
+        const named = new Set([argv[0], argv.slice(1).find(arg => !arg.startsWith("-")) ?? ""].map(arg => arg.replaceAll("\\", "/").replace(/^\.\//, "")));
+        const edited = first.some(({ path }) => named.has(path)) ? await editedSince({ cwd: checkout, slice, manifest: after.manifest, baseSha, named }) : [];
+        if (edited.length) run.edited = edited;
+        // A failure earlier in this ticket already shows the check can tell the difference, unless the check itself changed.
+        const known = !edited.length && same.some(item => item.exitCode) ? false : same.find(item => item.digest === before && item.weak !== undefined)?.weak;
         run.weak = known ?? await passesWithoutChange({ argv, checkout, slice, manifest: after.manifest, baseSha, durationMs: result.durationMs });
     }
     const log = [`Command: ${showCommand(argv)}`, `Exit code: ${result.exitCode ?? "timed out"}`, `Source: ${before}`, "", result.output].join("\n");
     await recordCheckRun({ cwd, slug: ws.slug, sliceId: slice.sliceId, attemptId: record.attempt.id, run, log });
-    return { ...run, passed: result.exitCode === 0 && !changed, changedSource: changed, timedOut: result.timedOut };
+    return { ...run, passed: result.exitCode === 0 && Boolean(run.digest), changedSource: changed, unsettled, timedOut: result.timedOut };
 }
 
-export function describeCheck({ argv, exitCode, timedOut, changedSource, planned, durationMs, weak }) {
+export function describeCheck({ argv, exitCode, timedOut, changedSource, planned, durationMs, weak, unsettled }) {
     const name = showCommand(argv);
     if (timedOut) return `Timed out: ${name}`;
     if (exitCode !== 0) return `Failed (exit ${exitCode}): ${name}`;
+    if (unsettled) return `${name} passed, but some of your ticket's files were written while it ran. Run it again to be sure it tested the final version.`;
     if (changedSource) return `${name} passed but changed your ticket's files, so the result describes older code. Run it again.`;
     return `Passed in ${(durationMs / 1000).toFixed(1)}s: ${name}${planned ? "" : " (extra check, not in the plan)"}${weak ? `\n${weakNote(argv)}` : ""}`;
 }
@@ -301,7 +319,8 @@ export async function finishWork({ cwd = process.cwd(), summary, review, limits,
         const done = await recordWorkerEvidence({ ...guard, action: "complete_local", attemptId: record.attempt.id, noPush: true,
             checks: { testsPassed: true, codeReviewClean: true, ...carveChecks },
             review, outcome: summary, limits, evidenceRoot: "keel", evidencePath: run?.receipt ?? test.receipt.path });
-        const { status } = await resumeWorkstream({ cwd, slug: ws.slug, action: "audit" });
+        const { status, untestedTogether } = await resumeWorkstream({ cwd, slug: ws.slug, action: "audit" });
+        if (untestedTogether) note += `\nThe tickets passed separately, not together. Once their work is on one branch, run this there: ${keelCommand(`verify ${ws.slug}`)}`;
         const empty = await git(checkout, "rev-parse", "HEAD") === done.localCompletion.baseSha && !await git(checkout, "status", "--porcelain");
         const saved = done.localCompletion.headSha ? "committed" : "not committed";
         return { finished: true, record: done, message: `Finished ${slice.sliceId}. Workstream: ${status}. The work is ${saved} on ${record.branch} in ${checkout}. Nothing was pushed, and ${ws.baseBranch} is unchanged.${empty ? " Note: this ticket changed no files." : ""}${note}` };
@@ -315,4 +334,28 @@ export async function finishWork({ cwd = process.cwd(), summary, review, limits,
         targetBranch: record.targetBranch ?? record.attempt.baseBranch, baseSha, headSha, state: "verified", workerFinished: active || undefined,
         checks: { testsPassed: true, codeReviewClean: true, ...carveChecks }, notes: `${summary} Reviewed: ${review}` });
     return { finished: true, record: done, message: `Finished ${slice.sliceId} at ${headSha.slice(0, 7)}. Ready for a PR from ${record.branch} into ${done.targetBranch}.${note}` };
+}
+
+/** Runs every ticket's checks on one checkout that holds all their work, and records that they pass together. */
+export async function verifyTogether({ cwd = process.cwd(), slug, timeoutMs, echo } = {}) {
+    const ws = await getWorkstream({ cwd, slug });
+    if (!ws?.strategy?.slices?.length) throw new Error("No planned tickets to verify.");
+    const { currentCheckoutRoot: checkout } = await resolveRepoTopology(cwd);
+    const state = async () => [await git(checkout, "rev-parse", "HEAD"), await git(checkout, "status", "--porcelain")];
+    const [headSha, dirty] = await state();
+    if (dirty) throw new Error(`Commit or set aside these changes first, so the result belongs to one commit:\n${dirty}`);
+    const checks = [...new Map(ws.strategy.slices.flatMap(plannedChecks).map(argv => [showCommand(argv), argv])).values()];
+    if (!checks.length) throw new Error("These tickets have no commands to run together. Have an agent test the combined result.");
+    const failed = [];
+    for (const argv of checks) {
+        const result = await runCheck(argv, { cwd: checkout, timeoutMs, echo });
+        if (result.exitCode !== 0) failed.push(showCommand(argv));
+    }
+    if (failed.length) return { passed: false, message: `These fail on the combined work: ${failed.join("; ")}` };
+    const [now, left] = await state();
+    if (now !== headSha || left) return { passed: false, message: "The checkout changed while the checks ran. Clean it up and run verify again." };
+    await recordTogether({ cwd, slug: ws.slug, headSha });
+    const { untestedTogether } = await resumeWorkstream({ cwd, slug: ws.slug, action: "audit" });
+    return { passed: true, message: untestedTogether ? `All checks pass here, but this commit does not contain all of: ${untestedTogether.join(", ")}. Merge the missing work, then run verify again.`
+        : `All ${checks.length} checks pass together at ${headSha.slice(0, 7)}.` };
 }

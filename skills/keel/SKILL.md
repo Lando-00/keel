@@ -45,8 +45,8 @@ Mark tickets local only when the user does not want anything pushed. Name a risk
 
 For risky or visible work, ask a challenger to break the result, for two rounds at most. **Use a challenger from a different company than your own model. If none is available, use a fresh agent and say so.** An objection counts when it comes with a failing example or a measurement. Otherwise it is an opinion.
 
-**Done when:** the workstream is `complete`. The last `done` says so, and says where the work is, so a separate audit adds nothing. After several workers or a restart, run `audit`. An empty queue is not completion.
+**Done when:** the workstream is `complete`. The last `done` says so, and says where the work is, so a separate audit adds nothing. After several workers or a restart, run `audit`. If it says tickets were not tested together, combine them on one branch and run the `verify` command there. An empty queue is not completion.
 
 ## Report
 
-Check the result against the user's own words, not just the tickets. Then tell them what now works, how it was shown, and anything unproven or waiting on them. List the choices you made for them, so they can overrule any. Separate what Keel saw pass from what an agent tested, and mention any proof the audit lists as self-reported, weak or dropped. Leave out ticket, attempt and revision numbers unless asked.
+Check the result against the user's own words, not just the tickets. Then tell them what now works, how it was shown, and anything unproven or waiting on them. List the choices you made for them, so they can overrule any. Separate what Keel saw pass from what an agent tested, and mention anything else the audit lists: proof that was self-reported, weak or dropped, a check the worker edited, or work not tested together. Leave out ticket, attempt and revision numbers unless asked.

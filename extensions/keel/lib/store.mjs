@@ -804,6 +804,7 @@ function toFrontierObservations(ws, gitObs = {}, externalObservations = {}) {
     }
     return {
         baseSha: gitObs?.baseSha ?? null,
+        untestedTogether: gitObs?.untestedTogether ?? [],
         hostLimit: externalObservations?.hostLimit,
         slices: adaptedSlices,
     };
@@ -1337,6 +1338,11 @@ export function recordCheckRun({ cwd = process.cwd(), run, log, ...target }) {
         atomicWriteText(join(dir, receipt), redact(log));
         next.runs = trimRuns(slice, [...next.runs ?? [], { ...run, attemptId: target.attemptId, at: now, receipt }]);
     });
+}
+
+/** Notes the commit on which every ticket's checks passed together. */
+export function recordTogether({ cwd = process.cwd(), slug, headSha }) {
+    return mutateWorkstream({ cwd, slug, mutate(ws) { ws.together = { headSha, at: new Date().toISOString() }; } });
 }
 
 /** Pins the code an agent is about to test, so a result cannot describe different code. */

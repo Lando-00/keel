@@ -9,7 +9,10 @@
 - `open` can start the first ticket in the same call.
 - `open` accepts tickets, so a plan takes one call. `begin` reserves a ticket, prepares its checkout and returns the instructions.
 - Finished work reopens if its check later fails, its plan changes, or untested commits are added. Run `done` again to finish it.
-- A pull request is refused when its commit lacks a file that was tested, such as one Git ignores.
+- Work is refused when its commit lacks a file that was tested, such as one Git ignores, or when a merge leaves the finished version behind.
+- Tickets can pass alone and still break each other. The audit says when they were not tested together, and `verify` runs every check on the combined work.
+- The audit shows when a ticket edited the script that checks it.
+- If files are written while a check runs, Keel asks for one more run.
 - Checks refuse common package installs and inline shell commands, because your command approval sees only the outer Keel command. A timeout stops everything the check started.
 
 **Proving what a command cannot**

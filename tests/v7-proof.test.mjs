@@ -241,3 +241,50 @@ test("common secret shapes are removed, ordinary words are not", () => {
     const plain = "Tokens expire after 5 minutes. The key idea: keep max_tokens: 20.";
     assert.equal(redact(plain), plain);
 });
+
+test("a merge without the finished files is not complete, and says what is missing", t => {
+    const ctx = repo(t);
+    ctx.plan([slice("a")]);
+    const { worktreePath: dir, branch } = ctx.begin();
+    edit(dir, "a", "broken\n");
+    commit(ctx, dir);
+    edit(dir, "a");
+    assert.ok(ctx.done(dir, "node", "check.mjs", "a.txt").ok);
+    assert.equal(audit(ctx).status, "complete", "finished but not committed yet is visible in git status");
+    ctx.git(ctx.main, "merge", "-q", branch);
+    assert.notEqual(audit(ctx).status, "complete");
+    assert.match(ctx.keel(ctx.main, "workitem", "reconcile", "demo").text, /merged branch does not contain the finished version of: a\.txt/);
+    ctx.git(dir, "update-index", "--skip-worktree", "a.txt");
+    assert.match(ctx.done(dir, "node", "check.mjs", "a.txt").text, /Git may be ignoring/);
+});
+
+test("tickets that pass alone are tested together before the audit stops mentioning it", t => {
+    const ctx = repo(t);
+    ctx.plan([slice("a"), slice("b", { verificationCmds: ["node check.mjs b.txt"] })]);
+    const [a, b] = [ctx.begin("--slice", "a"), ctx.begin("--slice", "b")];
+    for (const [work, id] of [[a, "a"], [b, "b"]]) {
+        edit(work.worktreePath, id);
+        commit(ctx, work.worktreePath);
+        assert.ok(ctx.done(work.worktreePath, "node", "check.mjs", `${id}.txt`).ok);
+    }
+    assert.deepEqual(audit(ctx).untestedTogether, ["a", "b"]);
+    assert.match(ctx.keel(a.worktreePath, "verify", "demo").text, /fail on the combined work: node check\.mjs b\.txt/);
+    for (const work of [a, b]) ctx.git(ctx.main, "merge", "-q", "--no-edit", work.branch);
+    const together = ctx.keel(ctx.main, "verify", "demo");
+    assert.match(together.text, /2 checks pass together/);
+    assert.equal(audit(ctx).untestedTogether, undefined);
+});
+
+test("a worker that edits its own check, or files that move during a check, are noticed", t => {
+    const ctx = repo(t);
+    writeFileSync(join(ctx.main, "touch.mjs"), 'import { readFileSync, writeFileSync } from "node:fs";\nwriteFileSync("a.txt", readFileSync("a.txt"));\n');
+    commit(ctx, ctx.main);
+    ctx.plan([slice("a", { files: ["a.txt", "check.mjs"], verificationCmds: ["node check.mjs a.txt", "node touch.mjs"] })]);
+    const { worktreePath: dir } = ctx.begin();
+    edit(dir, "a");
+    writeFileSync(join(dir, "check.mjs"), "process.exit(0);\n");
+    assert.ok(ctx.keel(dir, "check", "--", "node", "check.mjs", "a.txt").ok);
+    assert.match(ctx.keel(dir, "check", "--", "node", "touch.mjs").text, /written while it ran/);
+    assert.ok(ctx.done(dir, "node", "touch.mjs").ok, "a check that always rewrites files is accepted the second time");
+    assert.deepEqual(audit(ctx).changedChecks.map(entry => entry.files), [["check.mjs"]]);
+});

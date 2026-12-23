@@ -74,11 +74,12 @@ function editing(rec) {
 
 export function auditCompletion(snapshot) {
     const { workstream: ws, observations, findings, frontier, policy } = snapshot ?? {};
-    const held = [], parked = [], evidenceGaps = [], nextActions = [], selfReported = [], agentTested = [], weakChecks = [];
+    const held = [], parked = [], evidenceGaps = [], nextActions = [], selfReported = [], agentTested = [], weakChecks = [], changedChecks = [];
     const result = status => ({
         workstream: ws?.slug, status, humanOnly: status === "needs_input",
         held, parked, evidenceGaps, nextActions, ...(selfReported.length ? { selfReported } : {}),
-        ...(agentTested.length ? { agentTested } : {}), ...(weakChecks.length ? { weakChecks } : {}), ...(ws?.strategy?.relaxed?.length ? { relaxed: ws.strategy.relaxed } : {}),
+        ...(agentTested.length ? { agentTested } : {}), ...(weakChecks.length ? { weakChecks } : {}), ...(changedChecks.length ? { changedChecks } : {}),
+        ...(status === "complete" && observations.untestedTogether?.length ? { untestedTogether: observations.untestedTogether } : {}), ...(ws?.strategy?.relaxed?.length ? { relaxed: ws.strategy.relaxed } : {}),
     });
     const gap = (sliceId, reason) => evidenceGaps.push({ sliceId, reason });
     function inconsistent(reason, sliceId = null) {
@@ -189,6 +190,8 @@ export function auditCompletion(snapshot) {
             for (const argv of plannedChecks(slice)) {
                 const run = rec.runs?.findLast(item => item.digest === source && showCommand(item.argv) === showCommand(argv));
                 if (run?.weak) weakChecks.push({ sliceId: id, check: showCommand(argv) });
+                // A changed check that still fails without the change has shown its worth.
+                if (run?.edited?.length && run.weak !== false) changedChecks.push({ sliceId: id, check: showCommand(argv), files: run.edited });
             }
             for (const { id: test, what, by, last } of passedTests(slice, rec, source)) {
                 agentTested.push({ sliceId: id, test, what, by, ...(last.tester ? { tester: last.tester } : {}), actual: last.actual });

@@ -10,7 +10,7 @@ Stack a child on its verified parent branch. After the parent lands, retarget th
 
 ## Local-only work
 
-Workers may commit on their own branch. Nothing is pushed. A ticket can build on one finished local parent once that parent is committed. If it needs two or more, ask the user to merge those branches into the base branch first. That is their decision.
+Workers may commit on their own branch. Nothing is pushed. A ticket can build on one finished local parent once that parent is committed. If it needs two or more, ask the user to merge those branches into the base branch first. That is their decision. To test finished tickets together without touching the base branch, merge them on a temporary local branch and run `verify` there.
 
 ## Changing scope
 

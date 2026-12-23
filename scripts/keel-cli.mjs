@@ -2,7 +2,7 @@
 // Command line for workers, scripts and automated checks.
 
 import { parseArgs } from "node:util";
-import { checkWork, describeCheck, finishWork, ownFiles, proveWork, startTest } from "../extensions/keel/lib/flow.mjs";
+import { checkWork, describeCheck, finishWork, ownFiles, proveWork, startTest, verifyTogether } from "../extensions/keel/lib/flow.mjs";
 import { loadedAdapter } from "../extensions/keel/lib/provenance.mjs";
 import {
     dispatchAdviseTool, dispatchCarveTool, dispatchWorkstreamTool, dispatchWorktreeTool,
@@ -16,6 +16,7 @@ const USAGE = `Keel commands
   prove <item> --result pass|fail|unclear --how <text> --actual <text> [--expected] [--evidence <file or link>]
   own <file>... --reason <text>                    Add files to the ticket in this checkout
   done --summary <text> --review <text> [-- <command>]   Finish the ticket in this checkout
+  verify [workstream]                              Run every ticket's checks on the combined work in this checkout
   workitem <action> [workstream] [--json <object>]  Any other workstream action
   worktree | carve | advise | doctor`;
 
@@ -65,6 +66,11 @@ async function main() {
         const check = await checkWork({ cwd, argv: command, timeoutMs });
         if (!check.passed) process.exitCode = 1;
         return describeCheck(check);
+    }
+    if (domain === "verify") {
+        const result = await verifyTogether({ cwd, slug: positionals[1], timeoutMs });
+        if (!result.passed) process.exitCode = 1;
+        return result.message;
     }
     if (domain === "test") return startTest({ cwd, testId: positionals[1], run: values.run });
     if (domain === "prove") {

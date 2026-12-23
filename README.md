@@ -61,6 +61,10 @@ Keel can check that evidence exists and matches the code. It cannot check that t
 
 If a new test also passes on the old code, Keel points that out. It never blocks, because a refactor should pass both.
 
+Tickets can pass alone and still break each other. The audit says when that has not been tested. `verify` runs every ticket's checks on the combined work.
+
+Some things Keel cannot catch: a check that passes only because of something on your machine that Git does not track, or someone who tampers with the machine or with Keel's saved records.
+
 `node scripts/keel-cli.mjs --help` lists every command.
 
 ## Install

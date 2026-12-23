@@ -147,6 +147,9 @@ export async function finishLocal(slice, record, observation, request, { strateg
     proof.files = await changedObjects({ cwd, slice, manifest, baseSha });
     proof.owned = await ownedDigest({ cwd, slice, manifest });
     proof.headSha = committed && !uncommitted.length ? observation.headSha : null;
+    if (uncommitted.length) {
+        throw new Error(`Git reports nothing to commit, but the commit does not contain the finished version of: ${uncommitted.join(", ")}. Git may be ignoring these files. Commit them (git add -f if needed), or take them out of the ticket.`);
+    }
     if (reusableEvidence(previous, proof) && (previous.headSha ?? null) === proof.headSha) return record;
     if (needsCommit.length && !proof.headSha) {
         const files = uncommitted.length ? ` Git is not tracking the finished version of: ${uncommitted.join(", ")}.` : "";
@@ -220,12 +223,35 @@ async function observeCompletion({ ws, slice, record, observed, storeDir, repo, 
     const status = await localEvidenceStatus({ cwd, storeDir, slice, baseSha: done.baseSha, attemptId: record.attempt.id, localCompletion: done });
     if (status !== "current") return { localStatus: status };
     const unowned = await unownedCommits(cwd, slice, done.baseSha, "HEAD");
-    const clean = observed.dirty === false && head !== done.baseSha && !unowned.length &&
-        !(await untestedInCommit({ cwd, slice, manifest: (await fingerprintLocal({ cwd, slice, baseSha: done.baseSha })).manifest })).length;
-    if (clean && await descends(cwd, head, target)) return land(head);
+    const started = head !== done.baseSha;
+    const absent = started ? await untestedInCommit({ cwd, slice, manifest: (await fingerprintLocal({ cwd, slice, baseSha: done.baseSha })).manifest }) : [];
+    const merged = started && await descends(cwd, head, target);
+    if (absent.length && (merged || observed.dirty === false)) {
+        return { ...stale, evidenceProblem: `${merged ? "The merged branch" : "The commit"} does not contain the finished version of: ${absent.join(", ")}. Commit it${merged ? " and merge again" : ""}.` };
+    }
+    const clean = observed.dirty === false && started && !unowned.length && !absent.length;
+    if (clean && merged) return land(head);
     if (unowned.length || await localBase({ cwd, record, baseBranch: ws.baseBranch }) !== done.baseSha) return stale;
     return { localStatus: "current", localReady: clean, problems: [],
         ...(observed.dirty ? { unrelatedPaths: await outsideChanges(cwd, slice, done.baseSha) } : {}) };
+}
+
+/** Finished tickets that no check has covered together. Each can pass alone and still break the others. */
+async function untestedTogether(ws, observations) {
+    const slices = ws.strategy?.slices ?? [];
+    const parents = new Set(slices.flatMap(slice => slice.dependsOn ?? []));
+    const ends = slices.filter(slice => !parents.has(slice.sliceId) && ws.sliceRecords[slice.sliceId]?.implementation === "done");
+    if (ends.length < 2) return [];
+    const tested = ws.together?.headSha;
+    const covered = tested ? await Promise.all(ends.map(async ({ sliceId }) => {
+        const record = ws.sliceRecords[sliceId];
+        const observed = observations.slices[sliceId] ?? {};
+        const repo = record.attempt?.preflight?.repoRoot ?? observed.worktreePath;
+        if (observed.localLanded && tested === observations.baseSha) return true;
+        const sha = record.landedSha ?? record.localCompletion?.headSha ?? record.checks?.verifiedHeadSha ?? (observed.localReady ? observed.headSha : null);
+        return Boolean(repo) && await descends(repo, sha, tested);
+    })) : [];
+    return covered.length && covered.every(Boolean) ? [] : ends.map(slice => slice.sliceId);
 }
 
 export async function observeLocal(ws, observations, storeDir) {
@@ -246,5 +272,6 @@ export async function observeLocal(ws, observations, storeDir) {
             Object.assign(observed, { localStatus: "stale", evidenceProblem: error.message });
         }
     }
+    observations.untestedTogether = await untestedTogether(ws, observations);
     return observations;
 }
