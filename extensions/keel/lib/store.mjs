@@ -28,6 +28,7 @@ import { planResume, renderResume } from "./recovery-plan.mjs";
 import { auditCompletion } from "./completion.mjs";
 import { checkSource, finishLocal, observeLocal, recordRetry } from "./local-delivery.mjs";
 import { untestedInCommit, fingerprintLocal } from "./evidence.mjs";
+import { hashEvidence, normalizeTests, relaxations } from "./proof.mjs";
 import { mergeRequest } from "./request.mjs";
 import { renderTicket } from "./ticket.mjs";
 import { observeGit, reconcile } from "./reconcile.mjs";
@@ -922,6 +923,7 @@ export async function setPrStrategy({
     slices,
     inventory,
     proof,
+    reason,
     lockTimeoutMs,
 } = {}) {
     if (proof !== undefined && !["observed", "reported"].includes(proof)) {
@@ -1022,6 +1024,7 @@ export async function setPrStrategy({
                               sliceId: s.sliceId,
                               title: String(s.title || s.sliceId).trim(),
                               summary: String(s.summary || "").trim(),
+                              prove: normalizeTests(s.prove, s.sliceId),
                               dependsOn: Array.isArray(s.dependsOn) ? [...s.dependsOn] : [],
                               tddMode: s.tddMode || "mattpocock-seam",
                               files: Array.isArray(s.files) ? [...s.files] : [],
@@ -1081,6 +1084,16 @@ export async function setPrStrategy({
                 }
             }
 
+            // Asking for less after work has started is allowed, but never silently.
+            const now = new Date().toISOString();
+            const relaxed = slices === undefined ? [] : prevSlices.filter(s => mergedSnapshot.sliceRecords[s.sliceId]?.attempt).flatMap(before => {
+                const { tests, commands } = relaxations(before, nextSliceMap.get(before.sliceId));
+                if (tests.length && !reason?.trim()) {
+                    throw new Error(`'${before.sliceId}' has started, and this plan would stop requiring: ${tests.join("; ")}. Keep it, or pass a reason. The audit shows the user what was dropped and why.`);
+                }
+                return [...tests, ...commands].map(dropped => ({ sliceId: before.sliceId, dropped, reason: reason?.trim() || "No reason given", at: now }));
+            });
+
             const effectiveProfile =
                 profile !== undefined ? profile : prevStrategy.profile ?? "standard";
             const effectiveLearn = learn !== undefined ? learn : prevStrategy.learn ?? false;
@@ -1098,7 +1111,7 @@ export async function setPrStrategy({
             for (const slice of nextSlices) {
                 for (const argv of proof === "reported" ? [] : plannedChecks(slice)) assertCheckOnly(argv);
             }
-            const hasChecks = nextSlices.some(slice => slice.verificationCmds?.length);
+            const hasChecks = nextSlices.some(slice => slice.verificationCmds?.length || slice.prove?.length);
             ws.strategy = {
                 ...prevStrategy,
                 selected: selectedStrategy,
@@ -1111,6 +1124,7 @@ export async function setPrStrategy({
                 learn: effectiveLearn,
                 spikeHypotheses: effectiveHypotheses,
                 slices: nextSlices,
+                ...(relaxed.length ? { relaxed: [...prevStrategy.relaxed ?? [], ...relaxed] } : {}),
             };
             ws.stage =
                 selectedStrategy === "spike-then-carve" && nextSlices.length === 0
@@ -1294,8 +1308,8 @@ export async function locateWorker({ cwd = process.cwd(), attemptId } = {}) {
     return { ...found[0], checkout, topology, storeDir: workstreamDir(root, found[0].ws.slug) };
 }
 
-/** Records a check that Keel ran itself. Only the CLI runner calls this; no tool action exposes it. */
-export async function recordCheckRun({ cwd = process.cwd(), slug, sliceId, attemptId, run, log }) {
+// Adds a result to a running or finished ticket without changing its state.
+async function recordResult({ cwd, slug, sliceId, attemptId }, apply) {
     const { root } = await resolveStoreRoot(cwd, { create: false });
     const dir = workstreamDir(root, slug);
     return withFileLock(join(dir, "workstream.lock"), async () => {
@@ -1306,14 +1320,49 @@ export async function recordCheckRun({ cwd = process.cwd(), slug, sliceId, attem
         const next = record.attempt.releasedAt == null
             ? transition(record, { type: "update", attemptId, expectedRevision: record.revision })
             : { ...record, revision: record.revision + 1 };
-        const runs = record.runs ?? [];
-        const receipt = `receipts/${sliceId}-${next.revision}.log`;
-        atomicWriteText(join(dir, receipt), log);
-        next.runs = trimRuns(slice, [...runs, { ...run, attemptId, at: now, receipt }]);
+        apply({ next, slice, dir, now });
         if (["pending", "uncertain"].includes(next.attempt.delivery?.status)) {
             next.attempt = recordDelivery(next.attempt, next.attempt.delivery.key, "confirmed");
         }
         return commitSlice(root, slug, { ...next, updatedAt: now });
+    });
+}
+
+/** Records a check that Keel ran itself. Only the CLI runner calls this; no tool action exposes it. */
+export function recordCheckRun({ cwd = process.cwd(), run, log, ...target }) {
+    return recordResult({ cwd, ...target }, ({ next, slice, dir, now }) => {
+        const receipt = `receipts/${target.sliceId}-${next.revision}.log`;
+        atomicWriteText(join(dir, receipt), log);
+        next.runs = trimRuns(slice, [...next.runs ?? [], { ...run, attemptId: target.attemptId, at: now, receipt }]);
+    });
+}
+
+/** Pins the code an agent is about to test, so a result cannot describe different code. */
+export function recordTestStart({ cwd = process.cwd(), testId, digest, headSha, ...target }) {
+    return recordResult({ cwd, ...target }, ({ next, now }) => {
+        next.testing = { ...next.testing, [testId]: { digest, headSha, at: now } };
+    });
+}
+
+/** Keeps an agent's test result and its own copy of the evidence. */
+export function recordTestResult({ cwd = process.cwd(), entry, files, ...target }) {
+    return recordResult({ cwd, ...target }, ({ next, slice, dir, now }) => {
+        const stem = `receipts/${target.sliceId}-${next.revision}`;
+        const evidence = files.map(({ url, name, data }, i) => {
+            if (url) return { url };
+            const path = `${stem}-${i + 1}-${name}`;
+            mkdirSync(join(dir, "receipts"), { recursive: true });
+            writeFileSync(join(dir, path), data);
+            return { path, sha256: hashEvidence(data) };
+        });
+        const saved = { ...entry, attemptId: target.attemptId, at: now, evidence };
+        const report = `${JSON.stringify(saved, null, 2)}\n`;
+        atomicWriteText(join(dir, `${stem}.json`), report);
+        const tests = [...next.tests ?? [], { ...saved, receipt: { path: `${stem}.json`, sha256: hashEvidence(report) } }];
+        const latest = new Set((slice.prove ?? []).map(item => tests.findLast(test => test.id === item.id)));
+        next.tests = tests.filter((test, i) => i >= tests.length - 50 || latest.has(test));
+        const { [entry.id]: _, ...open } = next.testing ?? {};
+        next.testing = open;
     });
 }
 
@@ -2217,6 +2266,30 @@ async function unfinishedCheckouts(root, slug, ws, held) {
 
 const words = value => String(value ?? "").toLowerCase().normalize("NFKD").match(/[\p{L}\p{N}]+/gu) ?? [];
 const FILLER = new Set(["the", "an", "my", "our", "continue", "resume", "carry", "with", "work", "working", "feature", "please", "goal", "keep", "going"]);
+
+const VERBS = new Set(["add", "build", "make", "create", "implement", "fix", "update", "improve", "support", "for", "to", "of", "in", "and", "with", "new", "a", "on"]);
+
+/** Unfinished work that looks like the goal someone is about to start. */
+export async function similarUnfinished({ cwd = process.cwd(), title, ref } = {}) {
+    const { root, topology } = await resolveStoreRoot(cwd, { create: false });
+    const parent = join(root, "workstreams");
+    if (!topology.isGitRepo || !existsSync(parent)) return [];
+    const keys = value => new Set(words(value).filter(word => !FILLER.has(word) && !VERBS.has(word)));
+    const wanted = keys(title ?? ref);
+    const found = [];
+    for (const slug of readdirSync(parent)) {
+        let ws;
+        try { ws = loadMergedWorkstream(root, slug); } catch { continue; }
+        if (!ws?.strategy?.slices?.length) continue;
+        const have = keys(ws.title);
+        const [small, large] = wanted.size < have.size ? [wanted, have] : [have, wanted];
+        const same = ref && /\d/.test(ref) && ws.source?.ref === ref;
+        if (!same && (small.size < 2 || ![...small].every(word => large.has(word))) && slug !== slugify(title ?? ref ?? "")) continue;
+        const { status } = await resumeWorkstream({ cwd, slug, action: "audit" });
+        if (status !== "complete") found.push({ slug, title: ws.title, status });
+    }
+    return found;
+}
 
 /** Chooses which saved goal to continue. Returns one slug, or named choices when the answer is not certain. */
 export async function resolveGoal({ cwd = process.cwd(), text = "" } = {}) {

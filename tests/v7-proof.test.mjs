@@ -1,0 +1,138 @@
+import assert from "node:assert/strict";
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import test from "node:test";
+import { dispatchWorkstreamTool } from "../extensions/keel/lib/tools.mjs";
+import { edit, repo, slice } from "./v7-fixtures.mjs";
+
+const commit = (ctx, dir) => { ctx.git(dir, "add", "-A"); ctx.git(dir, "commit", "-qm", "work"); };
+const item = (extra = {}) => ({ id: "reads-well", what: "The text reads well", ...extra });
+const audit = ctx => JSON.parse(ctx.keel(ctx.main, "workitem", "audit", "demo").out);
+function report(ctx, dir, extra = {}, id = "reads-well") {
+    const proof = join(ctx.root, "response.txt");
+    writeFileSync(proof, "looks right token=abc123secret\n");
+    const fields = { result: "pass", how: "Read it", expected: "Clear", actual: "Clear", evidence: proof, ...extra };
+    return ctx.keel(dir, "prove", id, ...Object.entries(fields).filter(([, value]) => value !== null).flatMap(([key, value]) => [`--${key}`, value]));
+}
+
+test("a ticket no command can prove finishes on an agent's evidence, and the audit says so", t => {
+    const ctx = repo(t);
+    ctx.plan([slice("a", { verificationCmds: [], prove: [item()] })]);
+    const { worktreePath: dir, ticket } = ctx.begin();
+    assert.match(ticket, /The text reads well/);
+    edit(dir, "a");
+    assert.match(ctx.done(dir).text, /not tested on the current files/);
+    assert.match(report(ctx, dir).text, /Start with: test reads-well/);
+    const brief = ctx.keel(dir, "test", "reads-well");
+    assert.match(brief.text, /prove reads-well --cwd/);
+    assert.match(report(ctx, dir, { evidence: null }).text, /--evidence/);
+    assert.ok(report(ctx, dir).ok);
+    assert.ok(ctx.done(dir).ok);
+    const result = audit(ctx);
+    assert.equal(result.status, "complete");
+    assert.deepEqual(result.agentTested.map(entry => [entry.test, entry.by]), [["reads-well", "agent"]]);
+});
+
+test("a pass needs both the planned command and the agent's test on the same files", t => {
+    const ctx = repo(t);
+    ctx.plan([slice("a", { prove: [item()] })]);
+    const { worktreePath: dir } = ctx.begin();
+    edit(dir, "a");
+    assert.match(ctx.done(dir, "node", "check.mjs", "a.txt").text, /reads-well/);
+    ctx.keel(dir, "test", "reads-well");
+    edit(dir, "a", "new, edited during the test\n");
+    assert.match(report(ctx, dir).text, /changed after this test started/);
+    ctx.keel(dir, "test", "reads-well");
+    assert.ok(report(ctx, dir).ok);
+    assert.ok(ctx.done(dir, "node", "check.mjs", "a.txt").ok);
+    edit(dir, "a", "new, edited afterwards\n");
+    assert.notEqual(audit(ctx).status, "complete");
+});
+
+test("could not tell and failed never count, and the newest result wins", t => {
+    const ctx = repo(t);
+    ctx.plan([slice("a", { verificationCmds: [], prove: [item()] })]);
+    const { worktreePath: dir } = ctx.begin();
+    edit(dir, "a");
+    const run = result => { ctx.keel(dir, "test", "reads-well"); return report(ctx, dir, { result, actual: `it was ${result}` }); };
+    assert.match(run("unclear").text, /is unclear/);
+    assert.match(ctx.done(dir).text, /could not tell: it was unclear/);
+    run("pass");
+    assert.ok(ctx.done(dir).ok);
+    run("fail");
+    assert.notEqual(audit(ctx).status, "complete");
+    assert.match(ctx.done(dir).text, /failed: it was fail/);
+});
+
+test("a deployed test must match the ticket's commit", t => {
+    const ctx = repo(t);
+    ctx.plan([slice("a", { noPush: false, verificationCmds: [], prove: [item({ deployed: true })] })]);
+    const { worktreePath: dir } = ctx.begin();
+    edit(dir, "a");
+    assert.match(ctx.keel(dir, "test", "reads-well").text, /Commit your changes first/);
+    commit(ctx, dir);
+    assert.ok(ctx.keel(dir, "test", "reads-well").ok);
+    assert.match(report(ctx, dir).text, /--build/);
+    assert.match(report(ctx, dir, { build: ctx.git(ctx.main, "rev-parse", "HEAD") }).text, /Deploy this commit/);
+    assert.ok(report(ctx, dir, { build: ctx.git(dir, "rev-parse", "--short=9", "HEAD") }).ok);
+    const done = ctx.done(dir);
+    assert.ok(done.ok, done.text);
+    assert.match(done.text, /Ready for a PR/);
+});
+
+test("an independent test names its tester", t => {
+    const ctx = repo(t);
+    ctx.plan([slice("a", { verificationCmds: [], prove: [item({ by: "independent" })] })]);
+    const { worktreePath: dir, ticket } = ctx.begin();
+    assert.match(ticket, /fresh agent that did not write this code/);
+    edit(dir, "a");
+    assert.match(ctx.keel(dir, "test", "reads-well").text, /Try to show that it does not work/);
+    assert.match(report(ctx, dir).text, /--tester/);
+    assert.ok(report(ctx, dir, { tester: "another model" }).ok);
+    assert.ok(ctx.done(dir).ok);
+    assert.equal(audit(ctx).agentTested[0].tester, "another model");
+});
+
+test("required proof cannot be dropped silently once work has started", t => {
+    const ctx = repo(t);
+    ctx.plan([slice("a", { prove: [item({ by: "independent" })] })]);
+    const { worktreePath: dir } = ctx.begin();
+    const replan = (next, extra = {}) => ctx.keel(ctx.main, "workitem", "set_strategy", "demo", "--json", JSON.stringify({ slices: [next], ...extra }));
+    assert.match(replan(slice("a")).text, /would stop requiring: reads-well/);
+    assert.match(replan(slice("a", { prove: [item()] })).text, /no longer independent/);
+    assert.ok(replan(slice("a"), { reason: "The user said to skip it" }).ok);
+    edit(dir, "a");
+    assert.ok(ctx.done(dir, "node", "check.mjs", "a.txt").ok);
+    const [dropped] = audit(ctx).relaxed;
+    assert.match(dropped.dropped, /reads-well/);
+    assert.equal(dropped.reason, "The user said to skip it");
+});
+
+test("evidence is kept without secrets, and losing it reopens the ticket", t => {
+    const ctx = repo(t);
+    ctx.plan([slice("a", { verificationCmds: [], prove: [item()] })]);
+    const { worktreePath: dir } = ctx.begin();
+    edit(dir, "a");
+    ctx.keel(dir, "test", "reads-well");
+    assert.ok(report(ctx, dir).ok);
+    assert.ok(ctx.done(dir).ok);
+    const receipts = join(ctx.main, ".git", "keel", "workstreams", "demo", "receipts");
+    const saved = readdirSync(receipts).find(name => name.endsWith("response.txt"));
+    assert.doesNotMatch(readFileSync(join(receipts, saved), "utf8"), /abc123secret/);
+    rmSync(join(ctx.root, "response.txt"));
+    assert.equal(audit(ctx).status, "complete");
+    rmSync(join(receipts, saved));
+    assert.notEqual(audit(ctx).status, "complete");
+});
+
+test("opening a goal that matches unfinished work offers to continue it", async t => {
+    const ctx = repo(t);
+    const open = (title, extra = {}) => dispatchWorkstreamTool({ action: "open", title, baseBranch: "main", slices: [slice("a")], ...extra }, ctx.main);
+    await open("Saved searches in the sidebar");
+    const again = JSON.parse(await open("Add saved searches"));
+    assert.equal(again.needsChoice, true);
+    assert.deepEqual(again.choices.map(choice => choice.slug), ["saved-searches-in-the-sidebar"]);
+    assert.equal(existsSync(join(ctx.main, ".git", "keel", "workstreams", "add-saved-searches")), false);
+    assert.match(await open("Add saved searches", { separate: true }), /Add saved searches/);
+    assert.match(await open("Export invoices"), /Export invoices/);
+});

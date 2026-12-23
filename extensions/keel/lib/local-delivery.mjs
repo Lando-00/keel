@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { canonicalComparePath, runCommand } from "./command.mjs";
 import { pathsOutsideFence } from "./fencing.mjs";
 import { missingChecks, showCommand } from "./checks.mjs";
+import { describeMissing, missingTests, unproven } from "./proof.mjs";
 import { changedObjects, commitHas, fingerprintLocal, formatHandoff, keptReceipt, localEvidence, localEvidenceStatus, reusableEvidence, retryDecision, untestedInCommit } from "./evidence.mjs";
 import { normalizeRecord, transition } from "./state-machine.mjs";
 
@@ -71,14 +72,16 @@ function sameCheckout(record, observation) {
         observation.branch === record.branch && !observation.problems?.some(problem => problem !== "missing_target_branch"));
 }
 
-/** Says whether each planned check was seen passing on this exact source, or only reported. */
+/** Says how this exact source was proven: checks Keel saw, tests an agent ran with evidence, or only a report. */
 export function checkSource(strategy, slice, record, digest) {
     const missing = missingChecks(slice, record.runs, digest);
     const seen = record.runs?.some(run => run.exitCode === 0 && run.digest === digest) === true;
-    if (!missing.length && seen) return "observed";
+    const untested = missingTests(slice, record, digest);
+    const tested = Boolean(slice.prove?.length) && !untested.length;
+    if (!missing.length && !untested.length && (seen || tested)) return seen ? "observed" : "agent";
     if (strategy?.proof !== "observed" || record.attempt?.preflight?.launchMode === "remote") return "reported";
-    const commands = missing.map(argv => `  check -- ${showCommand(argv)}`).join("\n");
-    throw new Error(`Keel has not seen these checks pass on the current files. Run each with the Keel CLI from the ticket checkout, then finish again:\n${commands}`);
+    const commands = [...missing.map(argv => `  check -- ${showCommand(argv)}`), ...untested.map(item => `  test ${item.id}   ${describeMissing(item)}`)];
+    throw new Error(`These have not passed on the current files. Run each with the Keel CLI from the ticket checkout, then finish again:\n${commands.join("\n")}`);
 }
 
 // Git skips files marked skip-worktree or assume-unchanged, so compare those directly.
@@ -185,7 +188,7 @@ async function observeCompletion({ ws, slice, record, observed, storeDir, repo, 
     const landed = { localStatus: "current", localLanded: true, localReady: true, problems: [] };
     const land = async sha => (await changedByMerge(repo, slice, sha, target)).length ? stale : landed;
     if (done.status !== "current") return stale;
-    if (done.checksSource === "observed" && missingChecks(slice, record.runs, done.digest).length) return stale;
+    if (["observed", "agent"].includes(done.checksSource) && unproven({ storeDir, slice, record, digest: done.digest }).length) return stale;
     if (!await keptReceipt(storeDir, done)) return stale;
     const head = observed.headSha;
     // The merged branch must hold exactly what was tested. Later commits on it were not.
@@ -219,9 +222,9 @@ export async function observeLocal(ws, observations, storeDir) {
         const observed = observations.slices[slice.sliceId];
         if (!observed) continue;
         const { source, sourceDigest } = record?.checks ?? {};
-        if (record?.verification === "passed" && record.pr !== "merged" && source === "observed" && sourceDigest) {
-            const missing = missingChecks(slice, record.runs, sourceDigest);
-            if (missing.length) observed.checksOutdated = missing.map(showCommand);
+        if (record?.verification === "passed" && record.pr !== "merged" && ["observed", "agent"].includes(source) && sourceDigest) {
+            const missing = unproven({ storeDir, slice, record, digest: sourceDigest });
+            if (missing.length) observed.checksOutdated = missing;
         }
         if (!record?.localCompletion) continue;
         try {

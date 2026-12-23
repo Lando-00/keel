@@ -1,6 +1,7 @@
 import { isValidGitOid, isValidSlug } from "./command.mjs";
 import { validateParallelFileFencing } from "./fencing.mjs";
 import { computeFrontier } from "./frontier.mjs";
+import { passedTests } from "./proof.mjs";
 import { normalizeRecord } from "./state-machine.mjs";
 
 const text = value => typeof value === "string" && value.trim().length > 0;
@@ -72,10 +73,11 @@ function editing(rec) {
 
 export function auditCompletion(snapshot) {
     const { workstream: ws, observations, findings, frontier, policy } = snapshot ?? {};
-    const held = [], parked = [], evidenceGaps = [], nextActions = [], selfReported = [];
+    const held = [], parked = [], evidenceGaps = [], nextActions = [], selfReported = [], agentTested = [];
     const result = status => ({
         workstream: ws?.slug, status, humanOnly: status === "needs_input",
         held, parked, evidenceGaps, nextActions, ...(selfReported.length ? { selfReported } : {}),
+        ...(agentTested.length ? { agentTested } : {}), ...(ws?.strategy?.relaxed?.length ? { relaxed: ws.strategy.relaxed } : {}),
     });
     const gap = (sliceId, reason) => evidenceGaps.push({ sliceId, reason });
     function inconsistent(reason, sliceId = null) {
@@ -182,6 +184,9 @@ export function auditCompletion(snapshot) {
         else if (proven(slice, rec, fresh.get(id))) {
             verified.add(id);
             if ((rec.localCompletion?.checksSource ?? rec.checks?.source) === "reported") selfReported.push(id);
+            for (const { id: test, what, by, last } of passedTests(slice, rec, rec.localCompletion?.digest ?? rec.checks?.sourceDigest)) {
+                agentTested.push({ sliceId: id, test, what, by, ...(last.tester ? { tester: last.tester } : {}), actual: last.actual });
+            }
         }
         else if (!explore && rec.state === "planned" && key === "ready") candidates.push(slice);
         else gap(id, reason ?? "unfinished");

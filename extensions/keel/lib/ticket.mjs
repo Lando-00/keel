@@ -21,12 +21,19 @@ function context(ws, spike) {
 function finishing(slice, record) {
     const checks = plannedChecks(slice);
     if (record?.attempt?.preflight?.launchMode === "remote") {
-        return ["", "## Finish", ...checks.map(argv => `- Run: ${showCommand(argv)}`), "Report the tested commit and results to the coordinator."];
+        return ["", "## Finish", ...checks.map(argv => `- Run: ${showCommand(argv)}`), ...(slice.prove ?? []).map(item => `- Test and give evidence: ${item.what}`), "Report the tested commit and results to the coordinator."];
+    }
+    const tests = slice.prove ?? [];
+    const testing = !tests.length ? [] : ["", "## Test it yourself",
+        "Do these when the code is ready. Any later edit means testing again. `test` prints full instructions, which you can hand to a subagent.",
+        ...tests.map(item => `- ${item.what}${item.deployed ? " (on the deployed build)" : ""}${item.by === "independent" ? " **By a fresh agent that did not write this code.**" : ""}\n  ${keelCommand(`test ${item.id}`)}`)];
+    if (tests.length && !checks.length) {
+        return [...testing, "", "## Finish", "```", keelCommand(`done --summary "<result>" --review "<what you checked in the diff>"`), "```"];
     }
     const done = `done --summary "<result>" --review "<what you checked in the diff>"`;
     const commands = checks.length > 1 ? [...checks.map(argv => keelCommand(`check -- ${showCommand(argv)}`)), keelCommand(done)]
         : [keelCommand(`${done} -- ${checks.length ? showCommand(checks[0]) : "<command that proves it>"}`)];
-    return ["", "## Finish", "Keel runs the check and records the result. From this checkout:", "```", ...commands, "```"];
+    return [...testing, "", "## Finish", "Keel runs the check and records the result. From this checkout:", "```", ...commands, "```"];
 }
 function hunks(slice, carvePlan, carveInventory) {
     if (!carvePlan?.ledger || !carveInventory?.hunks) return [];
@@ -74,6 +81,23 @@ function ticket({ ws, slice, record, carvePlan, carveInventory }) {
     lines.push(...finishing(slice, record));
     lines.push("", `Ticket ${ws.slug}/${slice.sliceId}${attempt ? `, attempt ${attempt.id}${attempt.workerReady || !attempt.delivery ? "" : `, delivery ${attempt.delivery.key}`}` : ""}`);
     return `${lines.join("\n")}\n`;
+}
+
+/** Instructions for one test. They stand alone, because the tester may be a fresh agent. */
+export function renderTestBrief({ ws, slice, item, checkout, headSha, evidenceDir }) {
+    const report = keelCommand(`prove ${item.id} --cwd "${checkout}" --result <pass|fail|unclear> --how "<what you did>" --expected "<what should happen>" --actual "<what happened>" --evidence "<file or link>"${
+        item.deployed ? ` --build <commit the service reports>` : ""}${item.by === "independent" ? ` --tester "<your model or name>"` : ""}`);
+    return `${[
+        `# Test: ${item.what}`, "",
+        item.by === "independent" ? "You did not write this code. Try to show that it does not work. Do not change it." : "Test the behavior itself, not the code you meant to write.",
+        `Part of: ${slice.title}. ${slice.summary}`.trim(),
+        `Code: ${checkout} at ${headSha}, including any uncommitted changes.`,
+        ...(item.deployed ? [`Test the deployed service, not local code. First confirm that it is running ${headSha.slice(0, 12)}. If you cannot confirm that, the result is unclear.`] : []),
+        "", "Choose your own method, and write any commands or scripts you need outside the checkout. Ask before using anything costly or shared, unless the project's testing guide allows it.",
+        `Save proof such as responses, logs or screenshots in ${evidenceDir}. Leave out secrets.`,
+        ...renderRequest(ws.request),
+        "", "## Report", "Say `unclear` if you could not tell. A problem with the environment is `unclear`, not `fail`.", "```", report, "```", "Repeat `--evidence` for each file.",
+    ].join("\n")}\n`;
 }
 
 /** Each fact appears once. Repeated or conflicting instructions make current models stop or guess. */
