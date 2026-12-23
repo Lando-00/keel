@@ -291,10 +291,12 @@ test("only messages a person typed are kept, and long histories keep the first a
     const talk = ["one", "two", "three"].map(id => ({ id, text: id }));
     assert.deepEqual(mergeRequest([talk[0], talk[2]], talk).map(item => item.id), ["one", "three"], "older history is not promoted");
     assert.deepEqual(mergeRequest([], talk, new Set(["one"])).map(item => item.id), ["two", "three"], "another goal's message stays there");
-    const long = Array.from({ length: 9 }, (_, i) => ({ id: String(i), text: `${i}`.repeat(3000) }));
+    const long = Array.from({ length: 9 }, (_, i) => ({ id: String(i), text: `${i}`.repeat(15_000) }));
     const merged = mergeRequest([], long);
     assert.equal(merged.at(-1).id, "8");
     assert.ok(merged.length < 9);
+    const [spec] = mergeRequest([], [{ id: "spec", text: `${"rule ".repeat(5000)}last rule` }]);
+    assert.match(spec.text, /last rule$/);
     const grown = mergeRequest([{ id: "goal", text: "goal" }], long);
     assert.deepEqual([grown[0].id, grown.at(-1).id], ["goal", "8"]);
     assert.equal(mergeRequest(merged, [long[8]]), merged);

@@ -1,7 +1,7 @@
 // Keeps what the user actually asked for. An agent's summary drops details that a later worker cannot recover.
 
-const MAX_MESSAGE = 6000;
-const MAX_TOTAL = 16000;
+const MAX_MESSAGE = 40_000;
+const MAX_TOTAL = 60_000;
 
 export function redact(text) {
     return String(text)
@@ -23,7 +23,7 @@ export function mergeRequest(saved = [], incoming = [], elsewhere = new Set()) {
     const last = incoming.findLastIndex(item => seen.has(item?.id ?? item?.text));
     const added = incoming.slice(last + 1).filter(item => item?.text?.trim() && !elsewhere.has(item.id)).map(item => {
         const text = redact(item.text.trim());
-        return { ...item, text: text.length > MAX_MESSAGE ? `${text.slice(0, MAX_MESSAGE)}\n[shortened]` : text };
+        return { ...item, text: text.length > MAX_MESSAGE ? `${text.slice(0, MAX_MESSAGE)}\n[The rest of this message was too long to save. Ask the user for it.]` : text };
     });
     if (!added.length) return saved;
     const all = [...saved, ...added];
