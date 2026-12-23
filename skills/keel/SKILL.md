@@ -27,7 +27,7 @@ Record a decision or fact only when a worker must know it and could not see it i
 
 ## Stage 2: Plan
 
-Call `open` with the title and tickets together. Keel saves the user's own words and puts them in every ticket, so summarize the outcome without copying each rule. For each ticket give the outcome, its files including tests, and exact commands in the verification list. Those commands are what Keel accepts as proof, so choose ones that fail without the change.
+Call `open` with the title and tickets together. Keel saves the user's own words and puts them in every ticket, so summarize the outcome without copying each rule. If this chat covered other work first, pass only the words about this goal as `request`. For each ticket give the outcome, its files including tests, and exact commands in the verification list. Those commands are what Keel accepts as proof, so choose ones that fail without the change.
 
 Prefer the fewest tickets that can be reviewed alone. Choose the split with [PR strategies](references/pr-strategies.md). Add a dependency only when one ticket needs another's code. Two workers cost more than one, so split for speed or independence, not neatness.
 

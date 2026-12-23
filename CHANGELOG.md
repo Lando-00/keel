@@ -6,6 +6,7 @@
 
 - Keel runs each ticket's check itself and ties the result to the exact files. A worker can no longer finish by saying the tests passed. Set `proof: "reported"` to trust workers; the audit flags those tickets.
 - Workers finish with one command, `done -- <check>`. They need no attempt IDs, revisions, delivery keys or evidence files.
+- `begin` takes about half as long.
 - `open` accepts tickets, so a plan takes one call. `begin` reserves a ticket, prepares its checkout and returns the instructions.
 - Finished work reopens if its check later fails, its plan changes, or untested commits are added. Run `done` again to finish it.
 - A pull request is refused when its commit lacks a file that was tested, such as one Git ignores.
@@ -17,7 +18,7 @@
 - Keel saves your request in your own words and puts it in every ticket. A new agent no longer works from another agent's summary.
 - After a restart, a new agent can carry on in the same checkout.
 - Local-only tickets can build on each other. Before, a dependent local ticket waited forever.
-- Merging one local ticket no longer strands the others.
+- Merging one local ticket no longer strands the others. Finished work stays finished after you merge it and delete its checkout and branch.
 - Several workstreams can finish in the same repository, and no two tickets share a checkout.
 - A stopped ticket or failed launch can be started again. An upgrade no longer blocks finished work.
 - A lock left by a crashed process clears itself.

@@ -328,11 +328,15 @@ test("only messages a person typed are kept, and long histories keep the first a
     const kept = humanMessages([event("real"), event("skill text", { source: "skill-keel" }), event("go on", { isAutopilotContinuation: true }),
         event("from agent", { causalDependencies: ["x"] }), event("<system_notification>done"), event("child", {}, { agentId: "a" }), { type: "assistant.message", data: { content: "x" } }]);
     assert.deepEqual(kept.map(item => item.text), ["real"]);
+    const talk = ["one", "two", "three"].map(id => ({ id, text: id }));
+    assert.deepEqual(mergeRequest([talk[0], talk[2]], talk).map(item => item.id), ["one", "three"], "older history is not promoted");
+    assert.deepEqual(mergeRequest([], talk, new Set(["one"])).map(item => item.id), ["two", "three"], "another goal's message stays there");
     const long = Array.from({ length: 9 }, (_, i) => ({ id: String(i), text: `${i}`.repeat(3000) }));
     const merged = mergeRequest([], long);
-    assert.equal(merged[0].id, "0");
     assert.equal(merged.at(-1).id, "8");
     assert.ok(merged.length < 9);
+    const grown = mergeRequest([{ id: "goal", text: "goal" }], long);
+    assert.deepEqual([grown[0].id, grown.at(-1).id], ["goal", "8"]);
     assert.equal(mergeRequest(merged, [long[8]]), merged);
 });
 
@@ -483,4 +487,60 @@ test("commands shown to workers survive being pasted back", () => {
         assert.deepEqual(splitCommand(showCommand(argv)), [argv]);
     }
     assert.equal(showCommand(["node", "x", "A=1&B=2", "$x"]), `node x "A=1&B=2" '$x'`);
+    const shell = process.platform === "win32" ? ["powershell", ["-NoProfile", "-Command"]] : ["sh", ["-c"]];
+    const shown = showCommand(["node", "-p", "process.argv[1]", "Bob's $5"]);
+    assert.equal(spawnSync(shell[0], [...shell[1], shown], { encoding: "utf8" }).stdout.trim(), "Bob's $5");
+});
+
+test("a merge that changes the finished files does not complete the ticket", t => {
+    const ctx = repo(t);
+    ctx.plan([slice("a")]);
+    const work = ctx.begin();
+    edit(work.worktreePath, "a");
+    commit(ctx, work.worktreePath);
+    finish(ctx, work, "a");
+    edit(ctx.main, "a", "other\n");
+    commit(ctx, ctx.main);
+    spawnSync("git", ["merge", "-q", work.branch], { cwd: ctx.main });
+    edit(ctx.main, "a", "broken resolution\n");
+    commit(ctx, ctx.main, "merge");
+    assert.notEqual(ctx.audit(), "complete");
+});
+
+test("finished work stays complete after the user merges it and cleans up", t => {
+    const ctx = repo(t);
+    ctx.plan([slice("a"), slice("b", { dependsOn: ["a"] })]);
+    const a = ctx.begin();
+    edit(a.worktreePath, "a");
+    commit(ctx, a.worktreePath);
+    finish(ctx, a, "a");
+    const b = ctx.begin();
+    const clean = work => {
+        ctx.git(ctx.main, "merge", "-q", "--no-edit", work.branch);
+        ctx.git(ctx.main, "worktree", "remove", work.worktreePath);
+        ctx.git(ctx.main, "branch", "-D", work.branch);
+    };
+    clean(a);
+    edit(b.worktreePath, "b");
+    finish(ctx, b, "b");
+    commit(ctx, b.worktreePath);
+    clean(b);
+    assert.equal(ctx.audit(), "complete");
+});
+
+test("a third ticket waits until a rebuilt first ticket is tested again", t => {
+    const ctx = repo(t);
+    ctx.plan([slice("a"), slice("b", { dependsOn: ["a"] }), slice("c", { dependsOn: ["b"] })]);
+    const a = ctx.begin();
+    edit(a.worktreePath, "a");
+    commit(ctx, a.worktreePath);
+    finish(ctx, a, "a");
+    const b = ctx.begin();
+    edit(a.worktreePath, "a", "broken\n");
+    commit(ctx, a.worktreePath);
+    ctx.git(b.worktreePath, "rebase", "-q", a.branch);
+    edit(b.worktreePath, "b");
+    commit(ctx, b.worktreePath);
+    finish(ctx, b, "b");
+    assert.equal(ctx.begin().acquired, false);
 });

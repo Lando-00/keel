@@ -112,7 +112,11 @@ export async function fingerprintLocal({ cwd, slice, baseSha }) {
         index.set(line.slice(tab + 1), stage === "0" ? { mode, oid } : "conflict");
     }
     // Git for Windows can enumerate untracked files through junctions. Walk glob roots without following links.
-    const candidates = new Set([...base.keys(), ...index.keys(), ...scope.files, ...scope.requiredInputs]);
+    const named = [...scope.files, ...scope.requiredInputs];
+    const candidates = new Set([...base.keys(), ...index.keys()]);
+    // Windows treats A.txt and a.txt as one file. Use the spelling Git knows.
+    const known = process.platform === "win32" ? new Set([...candidates].map(path => path.toLowerCase())) : candidates;
+    for (const path of named) if (!known.has(process.platform === "win32" ? path.toLowerCase() : path)) candidates.add(path);
     if (scope.ownedGlobs.length) {
         // Build output that Git ignores is not part of the work unless the ticket names it.
         const ignored = await gitPaths(cwd, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory");
@@ -130,23 +134,47 @@ export async function fingerprintLocal({ cwd, slice, baseSha }) {
     return { digest: hash(JSON.stringify({ baseSha, scope, manifest })), manifest };
 }
 
-/** Lists tested files whose committed version is missing or different. Git status hides ignored and flagged files. */
-export async function untestedInCommit({ cwd, slice, manifest, sha = "HEAD" }) {
-    const committed = new Map((await gitPaths(cwd, "ls-tree", "-r", "-z", sha)).map(line => {
+async function treeFiles(cwd, sha) {
+    return new Map((await gitPaths(cwd, "ls-tree", "-r", "-z", sha)).map(line => {
         const tab = line.indexOf("\t");
         return [line.slice(tab + 1), line.slice(0, tab).split(" ")[2]];
     }));
-    const others = new Set(pathsOutsideFence(slice, manifest.map(entry => entry.path)));
-    const owned = manifest.filter(entry => !others.has(entry.path));
-    const differs = owned.filter(entry => Boolean(entry.missing) === committed.has(entry.path)).map(entry => entry.path);
-    const files = owned.filter(entry => entry.hash && committed.has(entry.path) && !entry.path.includes("\n"));
-    if (!files.length) return differs;
-    const result = await runCommand("git", ["hash-object", "--stdin-paths"], { cwd, input: files.map(entry => `${entry.path}\n`).join("") });
-    const oids = result.stdout.trim().split(/\r?\n/);
-    if (!result.ok || oids.length !== files.length) throw new Error("Cannot compare the commit with the tested files.");
-    return [...differs, ...files.filter((entry, i) => committed.get(entry.path) !== oids[i]).map(entry => entry.path)];
 }
 
+/** Git's object ID for each tested file as it would be committed. Null means deleted. */
+async function gitObjects(cwd, entries) {
+    const files = entries.filter(entry => entry.hash && !entry.path.includes("\n"));
+    const oids = new Map(entries.filter(entry => entry.missing).map(entry => [entry.path, null]));
+    if (!files.length) return oids;
+    const result = await runCommand("git", ["hash-object", "--stdin-paths"], { cwd, input: files.map(entry => `${entry.path}\n`).join("") });
+    const lines = result.stdout.trim().split(/\r?\n/);
+    if (!result.ok || lines.length !== files.length) throw new Error("Cannot compare the commit with the tested files.");
+    files.forEach((entry, i) => oids.set(entry.path, lines[i]));
+    return oids;
+}
+
+/** Lists tested files whose committed version is missing or different. Git status hides ignored and flagged files. */
+export async function untestedInCommit({ cwd, slice, manifest, sha = "HEAD" }) {
+    const committed = await treeFiles(cwd, sha);
+    const inputs = new Set(pathsOutsideFence(slice, manifest.map(entry => entry.path)));
+    // Inputs may be untracked local files, but a tracked one must be the version that was tested.
+    const relevant = manifest.filter(entry => !inputs.has(entry.path) || committed.has(entry.path));
+    return [...await gitObjects(cwd, relevant)].filter(([path, oid]) => (committed.get(path) ?? null) !== oid).map(([path]) => path);
+}
+
+/** The files a ticket changed, by Git object, so its work can be recognised after its checkout is gone. */
+export async function changedObjects({ cwd, slice, manifest, baseSha }) {
+    const before = await treeFiles(cwd, baseSha);
+    const inputs = new Set(pathsOutsideFence(slice, manifest.map(entry => entry.path)));
+    return [...await gitObjects(cwd, manifest.filter(entry => !inputs.has(entry.path)))]
+        .filter(([path, oid]) => (before.get(path) ?? null) !== oid);
+}
+
+export async function commitHas(cwd, sha, files) {
+    if (!files?.length) return false;
+    const committed = await treeFiles(cwd, sha);
+    return files.every(([path, oid]) => (committed.get(path) ?? null) === oid);
+}
 const receiptRoot = (cwd, storeDir, evidenceRoot) => evidenceRoot === "keel" ? storeDir : cwd;
 
 export async function localEvidence({ cwd, storeDir, slice, baseSha, attemptId, proof, previous }) {
@@ -170,6 +198,12 @@ export async function localEvidence({ cwd, storeDir, slice, baseSha, attemptId, 
         evidencePath: receipt.path, evidenceDigest: receipt.hash,
         ...(evidenceRoot === "keel" ? { evidenceRoot } : {}),
     };
+}
+
+/** Keel's own receipt must survive. One kept in a checkout goes away with that checkout. */
+export async function keptReceipt(storeDir, done) {
+    if (done.evidenceRoot !== "keel") return true;
+    return (await snapshot(storeDir, relativePath(done.evidencePath))).hash === done.evidenceDigest;
 }
 
 const proofFields = ["attemptId", "baseSha", "digest", "evidencePath", "evidenceDigest", "outcome", "review"];

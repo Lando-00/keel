@@ -70,12 +70,32 @@ export function parsePorcelainWorktrees(rawBufferOrString) {
     return entries;
 }
 
+// One command asks this many times. Where a repository lives does not change meanwhile, but its worktrees can.
+const IDENTITY_MS = 5_000;
+const identities = new Map();
+
 /**
  * Resolves repository topology from any directory (main checkout, subfolder,
  * linked worktree, or repo created with `--separate-git-dir`).
  */
 export async function resolveRepoTopology(cwd = process.cwd()) {
     const startDir = toToolPath(cwd);
+    const known = identities.get(startDir);
+    if (known && Date.now() - known.at < IDENTITY_MS) {
+        const list = await runCommand("git", ["worktree", "list", "--porcelain", "-z"], { cwd: startDir });
+        if (list.ok) return { ...known.identity, worktrees: parsePorcelainWorktrees(list.stdout) };
+    }
+    identities.delete(startDir);
+    const topology = await readTopology(startDir);
+    if (topology.isGitRepo && !topology.isBare) {
+        const { worktrees, ...identity } = topology;
+        if (identities.size > 100) identities.clear();
+        identities.set(startDir, { at: Date.now(), identity });
+    }
+    return topology;
+}
+
+async function readTopology(startDir) {
     const rev = await runCommand(
         "git",
         ["rev-parse", "--git-dir", "--git-common-dir", "--is-bare-repository"],

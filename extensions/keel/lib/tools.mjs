@@ -55,7 +55,8 @@ export async function dispatchWorkstreamTool(args = {}, cwd = process.cwd(), ada
     // Read the conversation before starting work, and save it once the plan exists.
     const remember = async slug => {
         const spoken = userMessages ? await userMessages().catch(() => []) : [];
-        await rememberRequest({ cwd, slug, messages: spoken.length ? spoken : args.request?.trim() ? [{ text: args.request }] : [] });
+        // A chosen request replaces the chat so far. Later messages still follow it.
+        await rememberRequest({ cwd, slug, messages: args.request?.trim() ? [{ ...spoken.at(-1), text: args.request }] : spoken });
     };
     switch (action) {
         case "open": {

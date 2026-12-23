@@ -16,7 +16,7 @@ import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 import { adviseSkills, eligibleRecommendations } from "./advisor.mjs";
-import { assertCheckOnly, plannedChecks } from "./checks.mjs";
+import { assertCheckOnly, plannedChecks, trimRuns } from "./checks.mjs";
 import { assertValidGitRef, assertValidSlug, canonicalComparePath, isValidGitOid, runCommand } from "./command.mjs";
 import { auditFence, ownershipDelta, validateDispatchPolicy, validateParallelFileFencing } from "./fencing.mjs";
 import { assertScopedFiles, checkWorker, inspectLaunch, observeRemoteTip, reservedCheckout } from "./preflight.mjs";
@@ -1241,8 +1241,18 @@ export async function recordWorkerEvidence({ cwd = process.cwd(), slug, sliceId,
 
 export async function rememberRequest({ cwd = process.cwd(), slug, messages }) {
     if (!messages?.length) return null;
+    const { root } = await resolveStoreRoot(cwd, { create: false });
+    const parent = join(root, "workstreams");
     return mutateWorkstream({ cwd, slug, mutate(ws) {
-        const merged = mergeRequest(ws.request, messages);
+        // A message that started another goal is not about this one.
+        const elsewhere = new Set();
+        for (const other of existsSync(parent) ? readdirSync(parent) : []) {
+            if (other === ws.slug) continue;
+            try {
+                for (const item of readJsonOrNull(join(parent, other, "workstream.json"))?.request ?? []) if (item.id) elsewhere.add(item.id);
+            } catch {}
+        }
+        const merged = mergeRequest(ws.request, messages, elsewhere);
         if (merged === ws.request || !merged.length) return false;
         ws.request = merged;
     } });
@@ -1290,7 +1300,7 @@ export async function recordCheckRun({ cwd = process.cwd(), slug, sliceId, attem
     const dir = workstreamDir(root, slug);
     return withFileLock(join(dir, "workstream.lock"), async () => {
         const ws = loadMergedWorkstream(root, slug);
-        const { record } = sliceRecord(ws, sliceId);
+        const { slice, record } = sliceRecord(ws, sliceId);
         if (record.attempt?.id !== attemptId) throw new Error("This ticket moved to another attempt while the check ran. Ask the coordinator.");
         const now = new Date().toISOString();
         const next = record.attempt.releasedAt == null
@@ -1299,7 +1309,7 @@ export async function recordCheckRun({ cwd = process.cwd(), slug, sliceId, attem
         const runs = record.runs ?? [];
         const receipt = `receipts/${sliceId}-${next.revision}.log`;
         atomicWriteText(join(dir, receipt), log);
-        next.runs = [...runs, { ...run, attemptId, at: now, receipt }].slice(-50);
+        next.runs = trimRuns(slice, [...runs, { ...run, attemptId, at: now, receipt }]);
         if (["pending", "uncertain"].includes(next.attempt.delivery?.status)) {
             next.attempt = recordDelivery(next.attempt, next.attempt.delivery.key, "confirmed");
         }

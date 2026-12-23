@@ -17,21 +17,23 @@ export function humanMessages(events = []) {
         .map(({ id, timestamp, data }) => ({ id: data.messageId ?? id, at: timestamp ?? null, text: data.content }));
 }
 
-/** Adds new messages without repeating any. The first message and the newest ones always survive. */
-export function mergeRequest(saved = [], incoming = []) {
+/** Adds messages newer than the last saved one. The first saved message and the newest ones always survive. */
+export function mergeRequest(saved = [], incoming = [], elsewhere = new Set()) {
     const seen = new Set(saved.map(item => item.id ?? item.text));
-    const added = incoming.filter(item => item?.text?.trim() && !seen.has(item.id ?? item.text)).map(item => {
+    const last = incoming.findLastIndex(item => seen.has(item?.id ?? item?.text));
+    const added = incoming.slice(last + 1).filter(item => item?.text?.trim() && !elsewhere.has(item.id)).map(item => {
         const text = redact(item.text.trim());
         return { ...item, text: text.length > MAX_MESSAGE ? `${text.slice(0, MAX_MESSAGE)}\n[shortened]` : text };
     });
     if (!added.length) return saved;
     const all = [...saved, ...added];
-    while (all.length > 2 && all.reduce((sum, item) => sum + item.text.length, 0) > MAX_TOTAL) all.splice(1, 1);
+    // In a long chat the oldest messages are least likely to be about a goal that starts now.
+    while (all.length > 2 && all.reduce((sum, item) => sum + item.text.length, 0) > MAX_TOTAL) all.splice(saved.length ? 1 : 0, 1);
     return all;
 }
 
 export function renderRequest(messages = []) {
     if (!messages.length) return [];
-    return ["", "## What the user asked, in their words", "This outranks the summary above if they differ.",
+    return ["", "## What the user asked, in their words", "Oldest first. Later messages override earlier ones, and some may be about other work. Where they cover this ticket, they outrank the summary above.",
         ...messages.flatMap(item => ["", ...item.text.split("\n").map(line => `> ${line}`.trimEnd())])];
 }

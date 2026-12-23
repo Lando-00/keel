@@ -92,7 +92,7 @@ function policy(ws, observations) {
             const record = records.get(parent);
             const local = record.localCompletion && record.pr === "none";
             // Unpublished work can only be built on by other unpublished work.
-            if (local) blockedReason = slice.noPush && !record.parked && observed[parent]?.localReady ? null : "dependency";
+            if (local) blockedReason = slice.noPush && !record.parked && observed[parent]?.localReady ? resolve(parent).blockedReason : "dependency";
             else blockedReason = freshness(record, observed[parent], resolve(parent));
             branch = record.branch;
             baseSha = local ? observed[parent]?.headSha : record.headSha;

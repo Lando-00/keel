@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { canonicalComparePath, runCommand } from "./command.mjs";
 import { pathsOutsideFence } from "./fencing.mjs";
 import { missingChecks, showCommand } from "./checks.mjs";
-import { fingerprintLocal, formatHandoff, localEvidence, localEvidenceStatus, reusableEvidence, retryDecision, untestedInCommit } from "./evidence.mjs";
+import { changedObjects, commitHas, fingerprintLocal, formatHandoff, keptReceipt, localEvidence, localEvidenceStatus, reusableEvidence, retryDecision, untestedInCommit } from "./evidence.mjs";
 import { normalizeRecord, transition } from "./state-machine.mjs";
 
 export function recordRetry(slice, record, request) {
@@ -68,7 +68,7 @@ export async function localBase({ cwd, record, baseBranch }) {
 function sameCheckout(record, observation) {
     return Boolean(observation?.worktreePath && record.worktreePath && record.branch &&
         canonicalComparePath(observation.worktreePath) === canonicalComparePath(record.worktreePath) &&
-        observation.branch === record.branch && !observation.problems?.length);
+        observation.branch === record.branch && !observation.problems?.some(problem => problem !== "missing_target_branch"));
 }
 
 /** Says whether each planned check was seen passing on this exact source, or only reported. */
@@ -138,7 +138,9 @@ export async function finishLocal(slice, record, observation, request, { strateg
     const outside = await outsideChanges(cwd, slice, baseSha);
     if (outside.length) throw new Error(`Local changes outside the file fence: ${outside.join(", ")}`);
     const committed = observation.dirty === false && observation.headSha !== baseSha;
-    const uncommitted = committed ? await untestedInCommit({ cwd, slice, manifest: (await fingerprintLocal({ cwd, slice, baseSha })).manifest }) : [];
+    const { manifest } = await fingerprintLocal({ cwd, slice, baseSha });
+    const uncommitted = committed ? await untestedInCommit({ cwd, slice, manifest }) : [];
+    proof.files = await changedObjects({ cwd, slice, manifest, baseSha });
     proof.headSha = committed && !uncommitted.length ? observation.headSha : null;
     if (reusableEvidence(previous, proof) && (previous.headSha ?? null) === proof.headSha) return record;
     if (needsCommit.length && !proof.headSha) {
@@ -154,31 +156,60 @@ export async function finishLocal(slice, record, observation, request, { strateg
     return normalizeRecord({ ...next, localCompletion: proof, handoff });
 }
 
+/** Files the ticket owns that a merge into the base branch changed from the tested version, for example in a conflict. */
+async function changedByMerge(cwd, slice, head, target) {
+    const list = await runCommand("git", ["--no-optional-locks", "rev-list", "--merges", "--topo-order", "--reverse", "--ancestry-path", "--parents", `${head}..${target}`], { cwd });
+    if (!list.ok || list.stdoutTruncated) throw new Error("Cannot read how this work was merged.");
+    for (const line of list.stdout.split("\n").filter(Boolean)) {
+        const [merge, first] = line.trim().split(" ");
+        if (await descends(cwd, head, first)) continue;
+        const diff = await runCommand("git", ["--no-optional-locks", "diff", "--no-renames", "--name-only", "-z", head, merge, "--"], { cwd });
+        if (!diff.ok || diff.stdoutTruncated) throw new Error("Cannot read how this work was merged.");
+        const paths = diff.stdout.split("\0").filter(Boolean);
+        const others = new Set(pathsOutsideFence(slice, paths));
+        return paths.filter(path => !others.has(path));
+    }
+    return [];
+}
+
+async function unownedCommits(cwd, slice, from, to) {
+    const changes = await runCommand("git", ["--no-optional-locks", "diff", "--no-renames", "--name-only", "-z", from, to, "--"], { cwd });
+    if (!changes.ok || changes.stdoutTruncated) throw new Error("Cannot read the ticket's commits.");
+    return pathsOutsideFence(slice, changes.stdout.split("\0").filter(Boolean));
+}
+
 async function observeCompletion({ ws, slice, record, observed, storeDir, repo, target }) {
     const done = record.localCompletion;
     const stale = { localStatus: "stale" };
-    const landed = { localStatus: "current", localLanded: true, localReady: true };
+    // The checkout and branches may be gone once the work is in the base branch.
+    const landed = { localStatus: "current", localLanded: true, localReady: true, problems: [] };
+    const land = async sha => (await changedByMerge(repo, slice, sha, target)).length ? stale : landed;
     if (done.status !== "current") return stale;
     if (done.checksSource === "observed" && missingChecks(slice, record.runs, done.digest).length) return stale;
+    if (!await keptReceipt(storeDir, done)) return stale;
     const head = observed.headSha;
     // The merged branch must hold exactly what was tested. Later commits on it were not.
     if (done.headSha && repo) {
         const merged = await descends(repo, done.headSha, target);
-        if (!head) return merged ? landed : stale;
-        if (await sameTree(repo, done.headSha, head) && (merged || await descends(repo, head, target))) return landed;
+        if (!head && merged) return land(done.headSha);
+        if (head && await sameTree(repo, done.headSha, head) && (merged || await descends(repo, head, target))) return land(merged ? done.headSha : head);
     }
-    if (!sameCheckout(record, observed)) return stale;
+    if (!sameCheckout(record, observed)) {
+        // Without a checkout, look for the exact finished files on the branch, or in the base branch once that is gone.
+        const at = head ?? target;
+        if (!repo || !at || at === done.baseSha || !await commitHas(repo, at, done.files) || !await descends(repo, at, target) ||
+            (head && (await unownedCommits(repo, slice, done.baseSha, head)).length)) return stale;
+        return land(at);
+    }
     const cwd = observed.worktreePath;
     const status = await localEvidenceStatus({ cwd, storeDir, slice, baseSha: done.baseSha, attemptId: record.attempt.id, localCompletion: done });
     if (status !== "current") return { localStatus: status };
-    const changes = await runCommand("git", ["--no-optional-locks", "diff", "--no-renames", "--name-only", "-z", done.baseSha, "HEAD", "--"], { cwd });
-    if (!changes.ok || changes.stdoutTruncated) throw new Error("Cannot read the ticket's commits.");
-    const unowned = pathsOutsideFence(slice, changes.stdout.split("\0").filter(Boolean));
+    const unowned = await unownedCommits(cwd, slice, done.baseSha, "HEAD");
     const clean = observed.dirty === false && head !== done.baseSha && !unowned.length &&
         !(await untestedInCommit({ cwd, slice, manifest: (await fingerprintLocal({ cwd, slice, baseSha: done.baseSha })).manifest })).length;
-    if (clean && await descends(cwd, head, target)) return landed;
+    if (clean && await descends(cwd, head, target)) return land(head);
     if (unowned.length || await localBase({ cwd, record, baseBranch: ws.baseBranch }) !== done.baseSha) return stale;
-    return { localStatus: "current", localReady: clean,
+    return { localStatus: "current", localReady: clean, problems: [],
         ...(observed.dirty ? { unrelatedPaths: await outsideChanges(cwd, slice, done.baseSha) } : {}) };
 }
 

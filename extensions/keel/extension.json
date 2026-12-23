@@ -700,7 +700,7 @@
           },
           "request": {
             "type": "string",
-            "description": "The user's request word for word, for open. Copilot sessions fill this in automatically."
+            "description": "For open: the user's words about this goal, word for word. Leave out to save the whole chat, which is right unless it covered other work first."
           }
         },
         "required": [

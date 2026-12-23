@@ -38,9 +38,11 @@ export function splitCommand(text) {
     return steps;
 }
 
-/** Shows a command so it can be pasted into PowerShell or a POSIX shell unchanged. */
+const literal = arg => `'${arg.replaceAll("'", process.platform === "win32" ? "''" : "'\\''")}'`;
+
+/** Shows a command so it can be pasted into this platform's shell unchanged. */
 export const showCommand = argv => argv.map(arg => /^[\w+=:./\\-]+$/.test(arg) ? arg
-    : /[$`"]/.test(arg) && !arg.includes("'") ? `'${arg}'` : `"${arg}"`).join(" ");
+    : /[$`"]/.test(arg) ? literal(arg) : `"${arg}"`).join(" ");
 
 /** The commands a ticket must pass, one per entry. */
 export function plannedChecks(slice) {
@@ -51,6 +53,12 @@ const sameCommand = (a, b) => a.length === b.length && a.every((arg, i) => arg =
 
 export function isPlanned(slice, argv) {
     return plannedChecks(slice).some(check => sameCommand(check, argv));
+}
+
+/** Keeps recent runs, and always the newest run of each planned check. */
+export function trimRuns(slice, runs, limit = 50) {
+    const newest = new Set(plannedChecks(slice).map(argv => runs.findLast(run => sameCommand(run.argv, argv))));
+    return runs.filter((run, i) => i >= runs.length - limit || newest.has(run));
 }
 
 /** Planned checks with no passing run recorded against this exact source. */

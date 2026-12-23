@@ -57,7 +57,7 @@ export function normalizeRecord(record) {
     }
     // Older versions left a stopped worker's ticket blocked for good. It can be tried again.
     if (implementation === "blocked" && !record.parked && pr === "none" && attempt?.releasedAt &&
-        attempt.workerStopped === true && !attempt.left) retireAttempt(result);
+        (attempt.workerStopped === true || attempt.delivery?.status === "failed") && !attempt.left) retireAttempt(result);
     result.state = deriveLegacyState(result);
     return result;
 }
