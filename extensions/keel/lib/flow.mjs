@@ -357,6 +357,9 @@ export async function verifyTogether({ cwd = process.cwd(), slug, review, timeou
     if (dirty) throw new Error(`Commit or set aside these changes first, so the result belongs to one commit:\n${dirty}`);
     const absent = await missingFromCommit({ cwd, ws, headSha });
     if (absent.length) return { passed: false, message: `This commit does not contain: ${absent.join(", ")}. Commit and merge that work here, then run verify again.` };
+    const { evidenceGaps } = await resumeWorkstream({ cwd, slug: ws.slug, action: "audit" });
+    const reopened = evidenceGaps.filter(gap => gap.sliceId && ["local_drift", "checks_outdated", "evidence_unreadable", "stale"].includes(gap.reason));
+    if (reopened.length) return { passed: false, message: `These tickets need another look first: ${[...new Set(reopened.map(gap => gap.sliceId))].join(", ")}. Their finished version changed, was left out of a merge, or needs a new test.` };
     const agentTests = slices.flatMap(slice => (slice.prove ?? []).map(item => `${slice.sliceId}: ${item.id}`));
     const checks = [...new Map(slices.flatMap(plannedChecks).map(argv => [showCommand(argv), argv])).values()];
     if (!checks.length && !review?.trim()) throw new Error('These tickets have no commands to run together. Test the combined result yourself, then run verify again with --review "<what you saw>".');
@@ -371,7 +374,7 @@ export async function verifyTogether({ cwd = process.cwd(), slug, review, timeou
     }
     const [now, left] = await state();
     if (now !== headSha || left) return { passed: false, message: "The checkout changed while the checks ran. Clean it up and run verify again." };
-    await recordTogether({ cwd, slug: ws.slug, headSha, agentTests, review: review?.trim() });
+    const { together } = await recordTogether({ cwd, slug: ws.slug, headSha, agentTests, review: review?.trim() });
     const passed = checks.length ? `All ${checks.length} checks pass together at ${headSha.slice(0, 7)}.` : `Recorded for ${headSha.slice(0, 7)}.`;
-    return { passed: true, message: agentTests.length && !review?.trim() ? `${passed}\nAgent tests were not repeated on the combined work: ${agentTests.join(", ")}. If other tickets could affect them, test again here and run verify with --review "<what you saw>".` : passed };
+    return { passed: true, message: agentTests.length && !together.review ? `${passed}\nAgent tests were not repeated on the combined work: ${agentTests.join(", ")}. If other tickets could affect them, test again here and run verify with --review "<what you saw>".` : passed };
 }

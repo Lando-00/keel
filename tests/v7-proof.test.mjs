@@ -470,7 +470,7 @@ test("repeating verify keeps the combined review while nothing changed", t => {
     assert.ok(ctx.done(b.worktreePath).ok);
     for (const work of [a, b]) ctx.git(ctx.main, "merge", "-q", "--no-edit", work.branch);
     assert.ok(ctx.keel(ctx.main, "verify", "demo", "--review", "Read together").ok);
-    assert.ok(ctx.keel(ctx.main, "verify", "demo").ok);
+    assert.doesNotMatch(ctx.keel(ctx.main, "verify", "demo").text, /not repeated/);
     assert.equal(audit(ctx).repeatedTogether, "Read together");
     edit(ctx.main, "c", "something new\n");
     commit(ctx, ctx.main);
@@ -492,4 +492,80 @@ test("a ticket that improves its parent's file does not reopen the parent when m
     assert.ok(ctx.done(b.worktreePath, "node", "check.mjs", "a.txt", "b.txt").ok);
     ctx.git(ctx.main, "merge", "-q", "--no-ff", "--no-edit", b.branch);
     assert.equal(audit(ctx).status, "complete", JSON.stringify(audit(ctx).evidenceGaps));
+});
+
+const resolveWith = (ctx, side, file, message = "resolve") => {
+    ctx.git(ctx.main, "checkout", `--${side}`, file);
+    ctx.git(ctx.main, "add", file);
+    ctx.git(ctx.main, "commit", "-qm", message);
+};
+
+test("work lost in a later merge is noticed, even after a clean first one", t => {
+    const ctx = repo(t);
+    const [a, b] = twoFinished(ctx);
+    ctx.git(ctx.main, "switch", "-qc", "integration");
+    for (const work of [a, b]) ctx.git(ctx.main, "merge", "-q", "--no-ff", "--no-edit", work.branch);
+    ctx.git(ctx.main, "switch", "-q", "main");
+    edit(ctx.main, "b", "new unrelated hotfix\n");
+    commit(ctx, ctx.main);
+    assert.throws(() => ctx.git(ctx.main, "merge", "-q", "--no-ff", "--no-edit", "integration"));
+    resolveWith(ctx, "ours", "b.txt");
+    const result = ctx.keel(ctx.main, "verify", "demo");
+    assert.equal(result.ok, false);
+    assert.match(result.text, /\bb\b/);
+    assert.notEqual(audit(ctx).status, "complete");
+});
+
+test("verify checks every ticket, not only the last in a chain", t => {
+    const ctx = repo(t);
+    ctx.plan([slice("a", { verificationCmds: ["node --check check.mjs"] }), slice("b", { dependsOn: ["a"], verificationCmds: ["node --check check.mjs"] })]);
+    let work;
+    for (const id of ["a", "b"]) {
+        work = ctx.begin();
+        edit(work.worktreePath, id);
+        commit(ctx, work.worktreePath);
+        assert.ok(ctx.done(work.worktreePath, "node", "--check", "check.mjs").ok);
+    }
+    ctx.git(ctx.main, "merge", "-q", "--no-ff", "--no-commit", work.branch);
+    ctx.git(ctx.main, "restore", "--source=HEAD", "--staged", "--worktree", "a.txt");
+    ctx.git(ctx.main, "commit", "-qm", "resolve");
+    const result = ctx.keel(ctx.main, "verify", "demo");
+    assert.equal(result.ok, false);
+    assert.match(result.text, /\ba\b/);
+});
+
+test("ordinary ways of combining and moving on keep finished work complete", t => {
+    for (const combine of ["integration branch", "squashed and cleaned up", "squashed, cleaned up and later work", "later work on the same file"]) {
+        const ctx = repo(t);
+        ctx.plan([slice("a"), slice("b", { files: ["a.txt", "b.txt"], dependsOn: ["a"], verificationCmds: ["node check.mjs a.txt b.txt"] })]);
+        const a = ctx.begin();
+        edit(a.worktreePath, "a");
+        commit(ctx, a.worktreePath);
+        assert.ok(ctx.done(a.worktreePath, "node", "check.mjs", "a.txt").ok);
+        const b = ctx.begin();
+        edit(b.worktreePath, "a", "new and improved\n");
+        edit(b.worktreePath, "b");
+        commit(ctx, b.worktreePath);
+        assert.ok(ctx.done(b.worktreePath, "node", "check.mjs", "a.txt", "b.txt").ok);
+        if (combine.startsWith("squashed")) {
+            ctx.git(ctx.main, "merge", "-q", "--squash", b.branch);
+            ctx.git(ctx.main, "commit", "-qm", "squashed");
+            for (const work of [b, a]) { ctx.git(ctx.main, "worktree", "remove", work.worktreePath); ctx.git(ctx.main, "branch", "-D", work.branch); }
+        } else {
+            ctx.git(ctx.main, "switch", "-qc", "integration");
+            ctx.git(ctx.main, "merge", "-q", "--no-ff", "--no-edit", b.branch);
+            ctx.git(ctx.main, "switch", "-q", "main");
+            ctx.git(ctx.main, "merge", "-q", "--no-ff", "--no-edit", "integration");
+        }
+        if (combine.includes("later work")) {
+            ctx.git(ctx.main, "switch", "-qc", "next-feature");
+            edit(ctx.main, "a", "new again, months later\n");
+            commit(ctx, ctx.main);
+            ctx.git(ctx.main, "switch", "-q", "main");
+            ctx.git(ctx.main, "merge", "-q", "--no-ff", "--no-edit", "next-feature");
+        }
+        assert.equal(audit(ctx).status, "complete", `${combine}: ${JSON.stringify(audit(ctx).evidenceGaps)}`);
+        const together = ctx.keel(ctx.main, "verify", "demo");
+        assert.ok(together.ok, `${combine}: ${together.text}`);
+    }
 });

@@ -135,7 +135,7 @@ export async function fingerprintLocal({ cwd, slice, baseSha }) {
     return { digest: hash(JSON.stringify({ baseSha, scope, manifest })), manifest };
 }
 
-async function treeFiles(cwd, sha) {
+export async function treeFiles(cwd, sha) {
     return new Map((await gitPaths(cwd, "ls-tree", "-r", "-z", sha)).map(line => {
         const tab = line.indexOf("\t");
         return [line.slice(tab + 1), line.slice(0, tab).split(" ")[2]];
@@ -179,14 +179,16 @@ export async function ownedDigest({ cwd, slice, manifest }) {
     return regular([...await gitObjects(cwd, manifest.filter(entry => entry.hash && !inputs.has(entry.path)))]);
 }
 
-/** The same fingerprint for a commit. */
-export async function ownedDigestAt(cwd, slice, sha) {
+/** The same fingerprint for a commit. `instead` gives the version to assume for files that later work changed. */
+export async function ownedDigestAt(cwd, slice, sha, instead = new Map()) {
     const files = (await gitPaths(cwd, "ls-tree", "-r", "-z", sha)).filter(line => line.startsWith("100")).map(line => {
         const tab = line.indexOf("\t");
         return [line.slice(tab + 1), line.slice(0, tab).split(" ")[2]];
     });
     const others = new Set(pathsOutsideFence(slice, files.map(([path]) => path)));
-    return regular(files.filter(([path]) => !others.has(path)));
+    const kept = new Map(files.filter(([path]) => !others.has(path)));
+    for (const [path, oid] of instead) if (oid === null) kept.delete(path); else kept.set(path, oid);
+    return regular([...kept]);
 }
 
 export async function commitHas(cwd, sha, files) {

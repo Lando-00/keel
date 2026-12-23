@@ -4,7 +4,7 @@ import { canonicalComparePath, gitFixed, isValidGitOid, runCommand } from "./com
 import { pathsOutsideFence } from "./fencing.mjs";
 import { missingChecks, showCommand } from "./checks.mjs";
 import { describeMissing, missingTests, unproven } from "./proof.mjs";
-import { changedObjects, commitHas, fingerprintLocal, formatHandoff, keptReceipt, localEvidence, localEvidenceStatus, ownedDigest, ownedDigestAt, reusableEvidence, retryDecision, untestedInCommit } from "./evidence.mjs";
+import { changedObjects, commitHas, fingerprintLocal, formatHandoff, keptReceipt, localEvidence, localEvidenceStatus, ownedDigest, ownedDigestAt, reusableEvidence, retryDecision, treeFiles, untestedInCommit } from "./evidence.mjs";
 import { normalizeRecord, transition } from "./state-machine.mjs";
 
 export function recordRetry(slice, record, request) {
@@ -164,30 +164,37 @@ export async function finishLocal(slice, record, observation, request, { strateg
     return normalizeRecord({ ...next, localCompletion: proof, handoff });
 }
 
-/** The merge that brought a commit into the base branch, and the ticket's files it changed from the tested version. */
-export async function mergeChanges(cwd, slice, head, target) {
-    const list = await runCommand("git", ["--no-optional-locks", "rev-list", "--merges", "--topo-order", "--reverse", "--ancestry-path", "--parents", `${head}..${target}`], { cwd });
-    if (!list.ok || list.stdoutTruncated) throw new Error("Cannot read how this work was merged.");
-    for (const line of list.stdout.split("\n").filter(Boolean)) {
-        const [merge, first] = line.trim().split(" ");
-        if (await descends(cwd, head, first)) continue;
-        const diff = await runCommand("git", ["--no-optional-locks", "diff", "--no-renames", "--name-only", "-z", head, merge, "--"], { cwd });
-        if (!diff.ok || diff.stdoutTruncated) throw new Error("Cannot read how this work was merged.");
-        const paths = diff.stdout.split("\0").filter(Boolean);
-        const others = new Set(pathsOutsideFence(slice, paths));
-        return { merge, paths: paths.filter(path => !others.has(path)) };
-    }
-    return { merge: null, paths: [] };
+async function gitLines(cwd, ...args) {
+    const result = await runCommand("git", ["--no-optional-locks", ...args], { cwd });
+    if (!result.ok || result.stdoutTruncated) throw new Error("Cannot read how this work was merged.");
+    return result.stdout.split(args.includes("-z") ? "\0" : "\n").filter(Boolean);
 }
 
-const changedByMerge = async (...args) => (await mergeChanges(...args)).paths;
+/** The merge through which a commit reached a branch, and the merged side that held it. Null when it is on the branch itself. */
+async function entry(cwd, sha, branch) {
+    const holds = new Set([sha, ...await gitLines(cwd, "rev-list", "--ancestry-path", `${sha}..${branch}`)]);
+    const line = (await gitLines(cwd, "rev-list", "--first-parent", "--parents", `${sha}..${branch}`)).findLast(item => holds.has(item.slice(0, item.indexOf(" "))));
+    if (!line) return null;
+    const [merge, first, ...sides] = line.split(" ");
+    return holds.has(first) ? null : { merge, first, side: sides.find(parent => holds.has(parent)) };
+}
 
-/** The ticket's files that someone edited while merging. A merge Git can do alone is not an edit. */
+async function ownedChanges(cwd, slice, from, to) {
+    const paths = await gitLines(cwd, "diff", "--no-renames", "--name-only", "-z", from, to, "--");
+    const others = new Set(pathsOutsideFence(slice, paths));
+    return paths.filter(path => !others.has(path));
+}
+
+/** The ticket's files that someone edited by hand in any merge on the way to a branch. A merge Git can do alone is not an edit. */
 export async function editedInMerge(cwd, slice, head, target) {
-    const { merge, paths } = await mergeChanges(cwd, slice, head, target);
-    if (!paths.length) return [];
-    const auto = await runCommand("git", ["merge-tree", "--write-tree", `${merge}^1`, `${merge}^2`], { cwd });
-    return auto.ok && auto.stdout.trim() === await rev(cwd, `${merge}^{tree}`) ? [] : paths;
+    const edited = new Set();
+    for (let step = await entry(cwd, head, target); step; step = await entry(cwd, head, step.side)) {
+        const paths = await ownedChanges(cwd, slice, step.side, step.merge);
+        if (!paths.length) continue;
+        const auto = await runCommand("git", ["merge-tree", "--write-tree", step.first, step.side], { cwd });
+        if (!auto.ok || auto.stdout.trim() !== await rev(cwd, `${step.merge}^{tree}`)) for (const path of paths) edited.add(path);
+    }
+    return [...edited];
 }
 
 async function unownedCommits(cwd, slice, from, to) {
@@ -196,19 +203,52 @@ async function unownedCommits(cwd, slice, from, to) {
     return pathsOutsideFence(slice, changes.stdout.split("\0").filter(Boolean));
 }
 
-/** Changes that a finished later ticket made to this ticket's files, and tested. */
-async function withoutLaterWork(ws, slice, repo, { merge, paths }) {
+/** Tested versions of files from finished tickets that build on this one. */
+function laterVersions(ws, slice) {
     const later = new Set([slice.sliceId]);
     for (const id of later) for (const other of ws.strategy.slices) if (other.dependsOn?.includes(id)) later.add(other.sliceId);
     later.delete(slice.sliceId);
-    const tested = [...later].map(id => ws.sliceRecords[id]?.localCompletion).filter(done => done?.status === "current").flatMap(done => done.files ?? []);
-    const left = [];
-    for (const path of paths) {
-        const versions = tested.filter(([name]) => name === path);
-        const matches = await Promise.all(versions.map(version => commitHas(repo, merge, [version])));
-        if (!matches.some(Boolean)) left.push(path);
+    return [...later].map(id => ws.sliceRecords[id]?.localCompletion).filter(done => done?.status === "current").flatMap(done => done.files ?? []);
+}
+
+/**
+ * The one rule for local work: the ticket's files must reach the branch exactly as tested, or as a later finished ticket
+ * tested them. It compares the point where the work arrived, so what happens to those files afterwards is separate work.
+ */
+async function changedOnArrival(cwd, ws, slice, sha, target) {
+    const step = await entry(cwd, sha, target);
+    const paths = step ? await ownedChanges(cwd, slice, sha, step.merge) : [];
+    if (!paths.length) return [];
+    const later = laterVersions(ws, slice), arrived = await treeFiles(cwd, step.merge);
+    return paths.filter(path => !later.some(([name, oid]) => name === path && (arrived.get(path) ?? null) === oid));
+}
+
+/** Where to start looking for squashed work. A ticket built on another starts from a commit that a squash leaves behind. */
+async function searchFrom(cwd, ws, slice, target) {
+    const ids = new Set([slice.sliceId]);
+    for (const id of ids) {
+        const base = ws.sliceRecords[id]?.localCompletion?.baseSha;
+        if (base && await descends(cwd, base, target)) return base;
+        for (const parent of ws.strategy.slices.find(item => item.sliceId === id)?.dependsOn ?? []) ids.add(parent);
     }
-    return left;
+    return null;
+}
+
+/** The commit that brought finished files in without a merge, such as a squash. Looks only at commits that touched them. */
+async function findDelivered(cwd, ws, slice, done, target) {
+    const from = done.files?.length ? await searchFrom(cwd, ws, slice, target) : null;
+    if (!from) return null;
+    const later = laterVersions(ws, slice), own = new Map(done.files);
+    // Git may have cleaned up the starting commit. A wrong guess here only makes the fingerprint differ.
+    const before = await treeFiles(cwd, done.baseSha).catch(() => treeFiles(cwd, from));
+    const commits = await gitLines(cwd, "rev-list", "--first-parent", "--reverse", `${from}..${target}`, "--", ...own.keys());
+    for (const sha of commits) {
+        const there = await treeFiles(cwd, sha), instead = new Map();
+        for (const [path, oid] of later) if ((there.get(path) ?? null) === oid && !pathsOutsideFence(slice, [path]).length) instead.set(path, own.has(path) ? own.get(path) : before.get(path) ?? null);
+        if (done.files.every(([path, oid]) => instead.has(path) || (there.get(path) ?? null) === oid) &&
+            (!done.owned || await ownedDigestAt(cwd, slice, sha, instead) === done.owned)) return sha;
+    }
+    return null;
 }
 
 async function observeCompletion({ ws, slice, record, observed, storeDir, repo, target }) {
@@ -216,7 +256,7 @@ async function observeCompletion({ ws, slice, record, observed, storeDir, repo, 
     const stale = { localStatus: "stale" };
     // The checkout and branches may be gone once the work is in the base branch.
     const landed = { localStatus: "current", localLanded: true, localReady: true, problems: [] };
-    const land = async sha => (await withoutLaterWork(ws, slice, repo, await mergeChanges(repo, slice, sha, target))).length ? stale : landed;
+    const land = async sha => (await changedOnArrival(repo, ws, slice, sha, target)).length ? stale : landed;
     if (done.status !== "current") return stale;
     if (unproven({ storeDir, slice, record, digest: done.digest, headSha: observed.headSha ?? done.headSha, commands: ["observed", "agent"].includes(done.checksSource) }).length) return stale;
     if (!await keptReceipt(storeDir, done)) return stale;
@@ -229,9 +269,10 @@ async function observeCompletion({ ws, slice, record, observed, storeDir, repo, 
     }
     if (!sameCheckout(record, observed)) {
         // Without a checkout, look for the exact finished files on the branch, or in the base branch once that is gone.
-        const at = head ?? target;
+        if (!head) return repo && target && await findDelivered(repo, ws, slice, done, target) ? landed : stale;
+        const at = head;
         if (!repo || !at || at === done.baseSha || !await commitHas(repo, at, done.files) || (done.owned && await ownedDigestAt(repo, slice, at) !== done.owned) || !await descends(repo, at, target) ||
-            (head && (await unownedCommits(repo, slice, done.baseSha, head)).length)) return stale;
+            (await unownedCommits(repo, slice, done.baseSha, head)).length) return stale;
         return land(at);
     }
     const cwd = observed.worktreePath;
@@ -263,7 +304,7 @@ function lastTickets(ws) {
 
 /** Finished tickets whose work a commit does not contain. */
 export async function missingFrom(ws, observations, tested) {
-    const checked = await Promise.all(lastTickets(ws).map(async slice => {
+    const checked = await Promise.all((ws.strategy?.slices ?? []).map(async slice => {
         const { sliceId } = slice;
         const record = ws.sliceRecords[sliceId];
         const observed = observations.slices[sliceId] ?? {};
@@ -271,7 +312,8 @@ export async function missingFrom(ws, observations, tested) {
         if (observed.localLanded && tested === observations.baseSha) return null;
         const sha = record.landedSha ?? record.localCompletion?.headSha ?? record.checks?.verifiedHeadSha ?? (observed.localReady ? observed.headSha : null);
         // A merge can include a commit and still drop or change what it did.
-        const included = Boolean(repo) && await descends(repo, sha, tested) && !(await changedByMerge(repo, slice, sha, tested)).length;
+        const included = Boolean(repo) && await descends(repo, sha, tested) &&
+            !(record.localCompletion ? await changedOnArrival(repo, ws, slice, sha, tested) : await editedInMerge(repo, slice, sha, tested)).length;
         return included ? null : sliceId;
     }));
     return checked.filter(Boolean);
