@@ -908,6 +908,9 @@ async function landingCarriesWork(cwd, baseSha, headSha, landedSha) {
     const paths = changed.ok ? changed.stdout.split("\0").filter(Boolean) : [];
     if (!paths.length) return false;
     if ((await git(["--literal-pathspecs", "diff", "--quiet", headSha, landedSha, "--", ...paths])).ok) return true;
+    // A squash that Git can do alone gives the same tree as merging the tested commit, even when nearby lines changed too.
+    const merged = await git(["merge-tree", "--write-tree", `${landedSha}^`, headSha]), landed = await git(["rev-parse", `${landedSha}^{tree}`]);
+    if (merged.ok && landed.ok && merged.stdout.trim() === landed.stdout.trim()) return true;
     const patchId = async range => {
         const patch = await git(["diff", "--no-renames", ...range]);
         return patch.ok && !patch.stdoutTruncated ? (await git(["patch-id", "--stable"], patch.stdout)).stdout.split(" ")[0] : "";

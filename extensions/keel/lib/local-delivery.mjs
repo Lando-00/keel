@@ -186,15 +186,15 @@ async function ownedChanges(cwd, slice, from, to) {
 }
 
 /**
- * The ticket's files that someone edited by hand in any merge on the way to a branch, or all of them if the whole ticket
- * was undone before it arrived. A merge Git can do alone is not an edit.
+ * The ticket's files that someone edited by hand in any merge on the way to a branch, or that were back to their old
+ * version before they arrived. A merge Git can do alone is not an edit.
  */
 export async function editedInMerge(cwd, slice, head, target) {
     const edited = new Set(), arrival = await entry(cwd, head, target);
     if (arrival) {
         const base = (await gitLines(cwd, "merge-base", arrival.first, head))[0];
         const made = await ownedChanges(cwd, slice, base, head), kept = new Set(await ownedChanges(cwd, slice, base, arrival.side));
-        if (made.length && !made.some(path => kept.has(path))) return made;
+        for (const path of made) if (!kept.has(path)) edited.add(path);
     }
     for (let step = arrival; step; step = await entry(cwd, head, step.side)) {
         const paths = await ownedChanges(cwd, slice, step.side, step.merge);

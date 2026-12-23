@@ -218,22 +218,51 @@ test("a hand-edited merge must be tested again before the PR counts as merged", 
     assert.equal(audit(ctx).status, "complete");
 });
 
-test("a PR undone before it reaches the base branch does not count as merged", t => {
-    const ctx = repo(t);
-    ctx.plan([slice("a", { noPush: false })]);
+const openPr = (ctx, change) => {
+    ctx.plan([slice("a", { noPush: false, files: ["a.txt", "b.txt"] })]);
     const { worktreePath: dir, branch } = ctx.begin();
-    edit(dir, "a");
-    commit(ctx, dir);
+    change(dir);
     assert.ok(ctx.done(dir, "node", "check.mjs", "a.txt").ok);
     const update = fields => ctx.keel(ctx.main, "workitem", "update_slice", "demo", "--json", JSON.stringify({ sliceId: "a", coordinator: true,
         expectedRevision: JSON.parse(ctx.keel(ctx.main, "workitem", "json", "demo").out).sliceRecords.a.revision, ...fields }));
     assert.ok(update({ state: "pr_open", prNumber: 1 }).ok);
-    ctx.git(ctx.main, "switch", "-qc", "integration");
-    ctx.git(ctx.main, "merge", "-q", "--no-ff", "--no-edit", branch);
-    ctx.git(ctx.main, "revert", "--no-edit", branch);
-    ctx.git(ctx.main, "switch", "-q", "main");
-    ctx.git(ctx.main, "merge", "-q", "--no-ff", "--no-edit", "integration");
-    assert.match(update({ state: "merged", landedSha: ctx.git(ctx.main, "rev-parse", "HEAD") }).text, /undone while merging.*a\.txt/);
+    return { branch, land: () => update({ state: "merged", landedSha: ctx.git(ctx.main, "rev-parse", "HEAD") }) };
+};
+
+test("a PR undone, even in part, before it reaches the base branch does not count as merged", t => {
+    for (const docs of [false, true]) {
+        const ctx = repo(t);
+        let feature;
+        const { branch, land } = openPr(ctx, dir => {
+            edit(dir, "a");
+            commit(ctx, dir);
+            feature = ctx.git(dir, "rev-parse", "HEAD");
+            if (docs) { edit(dir, "b", "new docs\n"); commit(ctx, dir); }
+        });
+        ctx.git(ctx.main, "switch", "-qc", "integration");
+        ctx.git(ctx.main, "merge", "-q", "--no-ff", "--no-edit", branch);
+        ctx.git(ctx.main, "revert", "--no-edit", feature);
+        ctx.git(ctx.main, "switch", "-q", "main");
+        ctx.git(ctx.main, "merge", "-q", "--no-ff", "--no-edit", "integration");
+        assert.match(land().text, /undone while merging.*a\.txt/);
+    }
+});
+
+test("a clean squash counts as merged when nearby lines changed too, an edited one does not", t => {
+    for (const edited of [false, true]) {
+        const ctx = repo(t);
+        edit(ctx.main, "a", "old\ncommon\nfooter\n");
+        commit(ctx, ctx.main);
+        const { branch, land } = openPr(ctx, dir => { edit(dir, "a", "new\ncommon\nfooter\n"); commit(ctx, dir); });
+        edit(ctx.main, "a", "old\ncommon\nnew footer\n");
+        commit(ctx, ctx.main);
+        ctx.git(ctx.main, "merge", "-q", "--squash", branch);
+        if (edited) edit(ctx.main, "a", "newer\ncommon\nnew footer\n");
+        commit(ctx, ctx.main);
+        const result = land();
+        assert.equal(result.ok, !edited, result.text);
+        if (!edited) assert.equal(audit(ctx).status, "complete");
+    }
 });
 
 test("comparing with the old code never touches installed packages or runs other scripts", t => {
