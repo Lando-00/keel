@@ -50,7 +50,7 @@
 
 **Less to read**
 
-- The guidance is about 40% shorter and covers only judgment. Most of it loads only when needed. Tickets state each fact once.
+- The guidance is about 10% shorter in total, and most of it now loads only when needed. Tickets state each fact once.
 - The skill advisor is gone. In trials on a hard job, agents never loaded a skill it suggested, and did as well without it. Copilot still lists your installed skills.
 
 **Fixes**
