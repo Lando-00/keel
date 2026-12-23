@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
 import { isTestFile } from "../extensions/keel/lib/weak-check.mjs";
+import { mutateWorkstream } from "../extensions/keel/lib/store.mjs";
 import { edit, repo, slice } from "./v7-fixtures.mjs";
 import { context, createRoot } from "./v5-fixtures.mjs";
 
@@ -21,7 +22,8 @@ const environment = (ctx, extra) => {
 };
 
 test("verify saves nothing when the plan changes while it runs", async t => {
-    for (const exit of [0, 1]) {
+    const changes = [[0, plan => plan("node check.mjs c.txt")], [1, plan => plan("node check.mjs c.txt")], [0, plan => plan("node slow.mjs").map(item => ({ ...item, files: [...item.files, "c.txt"], dependsOn: item.sliceId === "b" ? ["a"] : [] }))]];
+    for (const [exit, change] of changes) {
         const ctx = repo(t);
         writeFileSync(join(ctx.main, "slow.mjs"), `import { existsSync, writeFileSync } from "node:fs";
 const { STARTED, GO } = process.env;
@@ -43,7 +45,7 @@ if (STARTED) { writeFileSync(STARTED, ""); while (!existsSync(GO)) await new Pro
         for (const stream of [child.stdout, child.stderr]) stream.on("data", data => { output += data; });
         const ended = new Promise(done => child.on("exit", done));
         while (!existsSync(STARTED) && child.exitCode === null) await new Promise(done => setTimeout(done, 50));
-        const replanned = ctx.keel(ctx.main, "workitem", "set_strategy", "demo", "--json", JSON.stringify({ reason: "Another check", slices: plan("node check.mjs c.txt") }));
+        const replanned = ctx.keel(ctx.main, "workitem", "set_strategy", "demo", "--json", JSON.stringify({ reason: "Changed", slices: change(plan) }));
         writeFileSync(GO, "");
         assert.notEqual(await ended, 0);
         assert.ok(replanned.ok, replanned.text);
@@ -65,11 +67,37 @@ test("a late report closes its own job, not a newer one", t => {
     ctx.keel(dir, "test", "look", "--run", "https://ci.invalid/2");
     assert.match(report().text, /Add --run.*ci\.invalid\/1, https:\/\/ci\.invalid\/2/);
     assert.match(report("--run", "https://ci.invalid/other").text, /was not saved for the current code/);
+    assert.ok(report("--run", "https://ci.invalid/2").ok);
+    assert.equal(jobs(), "https://ci.invalid/1", "the older job still counts");
+    ctx.keel(dir, "test", "look", "--run", "https://ci.invalid/2");
     assert.ok(report("--run", "https://ci.invalid/1").ok);
     assert.equal(jobs(), "https://ci.invalid/2");
     assert.match(ctx.keel(dir, "test", "look").text, /--run "https:\/\/ci\.invalid\/2"/);
     assert.ok(report().ok, "only one job is left, so it needs no name");
     assert.equal(jobs(), undefined);
+});
+
+test("jobs saved at the same moment are both kept, and stay visible after the ticket finishes", async t => {
+    const ctx = repo(t);
+    ctx.plan([slice("a", { verificationCmds: [], prove: [{ id: "look", what: "Looks right" }] })]);
+    const { worktreePath: dir } = ctx.begin();
+    edit(dir, "a");
+    commit(ctx, dir);
+    ctx.keel(dir, "test", "look");
+    let children;
+    await mutateWorkstream({ cwd: ctx.main, slug: "demo", async mutate() {
+        children = ["job-1", "job-2"].map(job => spawn(process.execPath, [cli, "test", "look", "--run", job], { cwd: dir, env: environment(ctx), stdio: "ignore" }));
+        children = children.map(child => new Promise(done => child.on("exit", done)));
+        await new Promise(done => setTimeout(done, 2500));
+    } });
+    assert.deepEqual(await Promise.all(children), [0, 0]);
+    const brief = ctx.keel(dir, "test", "look").text;
+    assert.match(brief, /job-1/);
+    assert.match(brief, /job-2/);
+    writeFileSync(join(ctx.root, "seen.txt"), "fine");
+    assert.ok(ctx.keel(dir, "prove", "look", "--result", "pass", "--how", "ran", "--expected", "ok", "--actual", "ok", "--evidence", join(ctx.root, "seen.txt"), "--run", "job-1").ok);
+    assert.ok(ctx.done(dir).ok);
+    assert.deepEqual(JSON.parse(ctx.keel(ctx.main, "workitem", "audit", "demo").out).openJobs, [{ sliceId: "a", test: "look", jobs: ["job-2"] }]);
 });
 
 test("a crash at any step of taking or clearing a lock clears itself", t => {
@@ -108,16 +136,17 @@ writeFileSync(${JSON.stringify(join(folder(ctx), "workstream.lock"))}, JSON.stri
     assert.ok(crashes >= 6, `only ${crashes} steps were tried`);
 });
 
-test("an unfinished lock from an older Keel clears once it is old, and never while it is new", t => {
+test("a lock that names nobody is never removed, and Keel says how to clear it", t => {
     const ctx = repo(t);
     ctx.plan([slice("a")]);
     const lock = join(folder(ctx), "workstream.lock");
-    for (const path of [lock, `${lock}.cleanup`]) writeFileSync(path, "");
+    writeFileSync(lock, "");
+    utimesSync(lock, new Date(Date.now() - 3_600_000), new Date(Date.now() - 3_600_000));
     const again = () => ctx.keel(ctx.main, "workitem", "set_strategy", "demo", "--json", JSON.stringify({ reason: "Again", slices: [slice("a")] }));
-    assert.match(again().text, /Timed out acquiring lock/);
-    for (const path of [lock, `${lock}.cleanup`]) utimesSync(path, new Date(Date.now() - 60_000), new Date(Date.now() - 60_000));
+    assert.match(again().text, /Close the other Copilot sessions.*then delete: .*workstream\.lock$/);
+    assert.ok(existsSync(lock));
+    rmSync(lock);
     assert.ok(again().ok);
-    assert.equal(existsSync(lock), false);
 });
 
 test("many processes at once lose no update, even after a crash", async t => {
@@ -150,6 +179,8 @@ test("a test that cannot load on the old code is not proof that it would catch a
     assert.match(check(), /cannot tell whether they would catch a mistake/);
     write('test("add", () => assert.equal(calc.add?.(3, 1), 2));\n');
     assert.doesNotMatch(check(), /Note:/);
+    write('test("add", () => assert.equal("SyntaxError: bad", calc.add?.(2, 1) === 3 ? "SyntaxError: bad" : "fine"));\n');
+    assert.match(check(), /Failed/);
     write('test("add", () => {});\n');
     writeFileSync(join(dir, "calc.mjs"), "export const one = 1;\nexport const add = (a, b) => a + b;\n");
     assert.match(check(), /also passes without your change/);

@@ -59,6 +59,10 @@ export function unproven({ storeDir, slice, record, digest, headSha, commands = 
         ...missingTests(slice, record, digest, { storeDir, headSha }).map(describeMissing)];
 }
 
+/** Links to every job saved for a started test, oldest first. */
+export const savedJobs = started => [...started?.earlier ?? [], ...(started?.run ? [started.run] : [])];
+export const withJobs = jobs => ({ ...(jobs.length ? { run: jobs.at(-1) } : {}), ...(jobs.length > 1 ? { earlier: jobs.slice(0, -1) } : {}) });
+
 /** A started test still stands only for the same code and the same question. */
 export function stillOpen(started, item, { digest, headSha }) {
     return Boolean(started && item) && started.digest === digest && started.what === item.what && started.by === item.by &&
@@ -103,7 +107,7 @@ export function checkReport({ item, started, digest, headSha, report, cwd }) {
     if (!started || started.what !== item.what || started.by !== item.by || Boolean(started.deployed) !== Boolean(item.deployed)) throw new Error(`Start with: test ${item.id}. It pins the code you are about to test.`);
     if (started.digest !== digest) throw new Error(`The ticket's files changed after this test started, so the result describes older code. Run test ${item.id} and try again.`);
     if (item.deployed && started.headSha !== headSha) throw new Error(`This ticket has a new commit since the test started. Deploy it, run test ${item.id} and test again.`);
-    const jobs = [...started.earlier ?? [], ...(started.run ? [started.run] : [])];
+    const jobs = savedJobs(started);
     if (run && !jobs.includes(run)) throw new Error(`Job ${run} was not saved for the current code, so its result may describe older code. Saved: ${jobs.join(", ") || "none"}.`);
     if (!run && started.earlier?.length) throw new Error(`More than one job was saved for this test. Add --run with the one this result came from: ${jobs.join(", ")}.`);
     const needed = result === "pass" ? { how, expected, actual } : { how, actual };

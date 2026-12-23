@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { plannedChecks, showCommand } from "./checks.mjs";
+import { savedJobs } from "./proof.mjs";
 import { renderRequest } from "./request.mjs";
 
 const cliPath = fileURLToPath(new URL("../../../scripts/keel-cli.mjs", import.meta.url));
@@ -73,8 +74,9 @@ function ticket({ ws, slice, record, carvePlan, carveInventory }) {
             lines.push("", "## Start", "Run this from your own checkout before editing:", "```", keelCommand(`start ${attempt.id}`), "```");
         }
     }
-    for (const [id, { run }] of Object.entries(record?.testing ?? {})) {
-        if (run) lines.push(`A job for test ${id} was already started: ${run}. Collect its result before starting another.`);
+    for (const [id, started] of Object.entries(record?.testing ?? {})) {
+        const jobs = savedJobs(started);
+        if (jobs.length) lines.push(`Already started for test ${id}: ${jobs.join(", ")}. Collect the result before starting another.`);
     }
     const left = record?.previousAttempts?.findLast(item => item.left?.branch)?.left;
     if (left) lines.push(`An earlier attempt left unfinished work on ${left.branch}${left.worktreePath ? ` in ${left.worktreePath}` : ""}. Reuse what helps.`);
@@ -89,7 +91,8 @@ function ticket({ ws, slice, record, carvePlan, carveInventory }) {
 }
 
 /** Instructions for one test. They stand alone, because the tester may be a fresh agent. */
-export function renderTestBrief({ ws, slice, item, checkout, headSha, evidenceDir, run, guide }) {
+export function renderTestBrief({ ws, slice, item, checkout, headSha, evidenceDir, jobs = [], guide }) {
+    const run = jobs.length === 1 ? jobs[0] : jobs.length ? "<the job this result came from>" : null;
     const report = keelCommand(`prove ${item.id} --cwd ${shellPath(checkout)} --result <pass|fail|unclear> --how "<what you did>" --expected "<what should happen>" --actual "<what happened>" --evidence "<file or link>"${
         item.deployed ? ` --build <commit the service reports>` : ""}${run ? ` --run ${JSON.stringify(run)}` : ""}${item.by === "independent" ? ` --tester "<your model or name>"` : ""}`);
     return `${[
@@ -98,7 +101,7 @@ export function renderTestBrief({ ws, slice, item, checkout, headSha, evidenceDi
         `Part of: ${slice.title}. ${slice.summary}`.trim(),
         `Code: ${checkout} at ${headSha}, including any uncommitted changes.`,
         ...(item.deployed ? [`Test the deployed service, not local code. First confirm that it is running ${headSha.slice(0, 12)}. If you cannot confirm that, the result is unclear.`] : []),
-        ...(run ? [`A job is already running for this exact code: ${run}. Collect its result instead of starting another.`] : []),
+        ...(jobs.length ? [`Already started for this exact code: ${jobs.join(", ")}. Collect ${jobs.length > 1 ? "their results" : "its result"} instead of starting another. If a job no longer matters, report it as unclear.`] : []),
         ...(guide ? [`How this project is tested: ${guide}`] : []),
         "", "This brief is all you need. Choose your own method, and write any commands or scripts you need outside the checkout. Ask before using anything costly or shared, unless the project's testing guide allows it.",
         `If the test starts a long job, save its link or ID with: ${keelCommand(`test ${item.id} --cwd ${shellPath(checkout)} --run "<link or ID>"`)}. Then add the same --run to your report.`,

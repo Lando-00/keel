@@ -101,6 +101,7 @@ export function renderResume(snapshot) {
         lines.push(`- ${line(reason)}: ${ids.join(", ")}`);
     }
     for (const item of list(plan.nextSteps)) lines.push(`- ${line(item.sliceId)}: ${line(item.next)}`);
+    for (const item of list(plan.openJobs)) lines.push(`- ${line(item.sliceId)}: finished, but no result was collected for ${line(item.test)}: ${item.jobs.map(line).join(", ")}`);
     const next = plan.nextActions[0];
     if (plan.nextActions.length > 1) lines.push(`- ${plan.nextActions.length - 1} other eligible claims. Recheck before claiming.`);
     const action = next ? `Next: begin ${line(next.sliceId)}. Start a worker only when it returns acquired: true.` :

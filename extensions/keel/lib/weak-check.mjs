@@ -14,7 +14,9 @@ export const isTestFile = path => [TEST_FILE, TEST_FOLDER, TEST_NAME].some(patte
 const PROJECT_FILE = /\.(slnx?|[a-z]+proj|props|targets)$/i;
 // The old code did not get as far as running the tests, so it says nothing about them.
 const LOAD_ERROR = /ERR_MODULE_NOT_FOUND|Cannot find module|does not provide an export named|SyntaxError:|\bImportError\b|ModuleNotFoundError|Test suite failed to run|\[build failed\]|could not compile|\berror (CS|FS|BC|TS|MSB)\d+|Build FAILED/;
-export const failedToLoad = output => LOAD_ERROR.test(output ?? "");
+// If a test got as far as failing an assertion, any such words are its own output.
+const ASSERTED = /ERR_ASSERTION|AssertionError|\bexpect\(|\bAssert\.\w+|--- FAIL|panicked at/;
+export const failedToLoad = output => LOAD_ERROR.test(output ?? "") && !ASSERTED.test(output);
 export const UNLOADED = "unloaded";
 const RUNNERS = /^(jest|vitest|mocha|ava|pytest|rspec|phpunit)$/;
 const MAX_FILES = 5000;
