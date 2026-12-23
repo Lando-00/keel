@@ -52,7 +52,7 @@ Keel has no built-in idea of how your project is tested. The agent learns that f
 | --- | --- |
 | Settled by an exit code | A command that Keel runs |
 | Something to look at or judge | An agent test, with evidence |
-| Risky or easy to fool yourself about | The same, by a fresh agent that did not write the code |
+| Something you want someone else to check, or a step that cannot be undone | The same, by a fresh agent that did not write the code |
 | Only true once deployed | A test of the running service, matched to the ticket's commit |
 
 `test <name>` pins the code and prints a brief that any agent can follow. `prove <name>` records the result and keeps a copy of the evidence. A long job can be saved with `test <name> --run <link>`, so a restart collects it instead of starting it again.
