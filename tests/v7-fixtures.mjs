@@ -13,6 +13,7 @@ export function repo(t) {
     const main = join(root, "app");
     mkdirSync(main);
     const env = { ...process.env, COPILOT_HOME: join(root, "home"), GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: join(root, "gitconfig") };
+    delete env.NODE_TEST_CONTEXT; // Otherwise a nested `node --test` skips its files and reports success.
     const run = (cwd, command, args) => spawnSync(command, args, { cwd, env, encoding: "utf8" });
     const git = (cwd, ...args) => {
         const result = run(cwd, "git", args);

@@ -29,7 +29,7 @@ import { auditCompletion } from "./completion.mjs";
 import { checkSource, finishLocal, observeLocal, recordRetry } from "./local-delivery.mjs";
 import { untestedInCommit, fingerprintLocal } from "./evidence.mjs";
 import { hashEvidence, normalizeTests, relaxations } from "./proof.mjs";
-import { mergeRequest } from "./request.mjs";
+import { mergeRequest, redact } from "./request.mjs";
 import { renderTicket } from "./ticket.mjs";
 import { observeGit, reconcile } from "./reconcile.mjs";
 import { holdsReservation, normalizeRecord, recordDelivery, transition } from "./state-machine.mjs";
@@ -1332,15 +1332,15 @@ async function recordResult({ cwd, slug, sliceId, attemptId }, apply) {
 export function recordCheckRun({ cwd = process.cwd(), run, log, ...target }) {
     return recordResult({ cwd, ...target }, ({ next, slice, dir, now }) => {
         const receipt = `receipts/${target.sliceId}-${next.revision}.log`;
-        atomicWriteText(join(dir, receipt), log);
+        atomicWriteText(join(dir, receipt), redact(log));
         next.runs = trimRuns(slice, [...next.runs ?? [], { ...run, attemptId: target.attemptId, at: now, receipt }]);
     });
 }
 
 /** Pins the code an agent is about to test, so a result cannot describe different code. */
-export function recordTestStart({ cwd = process.cwd(), testId, digest, headSha, ...target }) {
+export function recordTestStart({ cwd = process.cwd(), testId, digest, headSha, run, ...target }) {
     return recordResult({ cwd, ...target }, ({ next, now }) => {
-        next.testing = { ...next.testing, [testId]: { digest, headSha, at: now } };
+        next.testing = { ...next.testing, [testId]: { digest, headSha, at: now, ...(run ? { run } : {}) } };
     });
 }
 

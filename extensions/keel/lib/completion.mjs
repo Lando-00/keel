@@ -1,6 +1,7 @@
 import { isValidGitOid, isValidSlug } from "./command.mjs";
 import { validateParallelFileFencing } from "./fencing.mjs";
 import { computeFrontier } from "./frontier.mjs";
+import { plannedChecks, showCommand } from "./checks.mjs";
 import { passedTests } from "./proof.mjs";
 import { normalizeRecord } from "./state-machine.mjs";
 
@@ -73,11 +74,11 @@ function editing(rec) {
 
 export function auditCompletion(snapshot) {
     const { workstream: ws, observations, findings, frontier, policy } = snapshot ?? {};
-    const held = [], parked = [], evidenceGaps = [], nextActions = [], selfReported = [], agentTested = [];
+    const held = [], parked = [], evidenceGaps = [], nextActions = [], selfReported = [], agentTested = [], weakChecks = [];
     const result = status => ({
         workstream: ws?.slug, status, humanOnly: status === "needs_input",
         held, parked, evidenceGaps, nextActions, ...(selfReported.length ? { selfReported } : {}),
-        ...(agentTested.length ? { agentTested } : {}), ...(ws?.strategy?.relaxed?.length ? { relaxed: ws.strategy.relaxed } : {}),
+        ...(agentTested.length ? { agentTested } : {}), ...(weakChecks.length ? { weakChecks } : {}), ...(ws?.strategy?.relaxed?.length ? { relaxed: ws.strategy.relaxed } : {}),
     });
     const gap = (sliceId, reason) => evidenceGaps.push({ sliceId, reason });
     function inconsistent(reason, sliceId = null) {
@@ -184,7 +185,12 @@ export function auditCompletion(snapshot) {
         else if (proven(slice, rec, fresh.get(id))) {
             verified.add(id);
             if ((rec.localCompletion?.checksSource ?? rec.checks?.source) === "reported") selfReported.push(id);
-            for (const { id: test, what, by, last } of passedTests(slice, rec, rec.localCompletion?.digest ?? rec.checks?.sourceDigest)) {
+            const source = rec.localCompletion?.digest ?? rec.checks?.sourceDigest;
+            for (const argv of plannedChecks(slice)) {
+                const run = rec.runs?.findLast(item => item.digest === source && showCommand(item.argv) === showCommand(argv));
+                if (run?.weak) weakChecks.push({ sliceId: id, check: showCommand(argv) });
+            }
+            for (const { id: test, what, by, last } of passedTests(slice, rec, source)) {
                 agentTested.push({ sliceId: id, test, what, by, ...(last.tester ? { tester: last.tester } : {}), actual: last.actual });
             }
         }

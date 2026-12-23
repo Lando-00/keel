@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "no
 import { join } from "node:path";
 import test from "node:test";
 import { dispatchWorkstreamTool } from "../extensions/keel/lib/tools.mjs";
+import { isLocalTest } from "../extensions/keel/lib/weak-check.mjs";
 import { edit, repo, slice } from "./v7-fixtures.mjs";
 
 const commit = (ctx, dir) => { ctx.git(dir, "add", "-A"); ctx.git(dir, "commit", "-qm", "work"); };
@@ -135,4 +136,45 @@ test("opening a goal that matches unfinished work offers to continue it", async 
     assert.equal(existsSync(join(ctx.main, ".git", "keel", "workstreams", "add-saved-searches")), false);
     assert.match(await open("Add saved searches", { separate: true }), /Add saved searches/);
     assert.match(await open("Export invoices"), /Export invoices/);
+});
+
+test("a test that also passes on the old code is flagged, a real one is not", t => {
+    const ctx = repo(t);
+    writeFileSync(join(ctx.main, "sum.mjs"), "export const sum = (a, b) => a - b;\n");
+    commit(ctx, ctx.main);
+    const command = ["node", "--test", "sum.test.mjs"];
+    ctx.plan([slice("a", { files: ["sum.mjs", "sum.test.mjs"], verificationCmds: [command.join(" ")] })]);
+    const { worktreePath: dir } = ctx.begin();
+    writeFileSync(join(dir, "sum.mjs"), "export const sum = (a, b) => a + b;\n");
+    const write = body => writeFileSync(join(dir, "sum.test.mjs"), `import assert from "node:assert/strict";\nimport test from "node:test";\nimport { sum } from "./sum.mjs";\ntest("sum", () => ${body});\n`);
+    write("assert.equal(typeof sum, 'function')");
+    assert.match(ctx.keel(dir, "check", "--", ...command).text, /also passes without your change/);
+    assert.ok(ctx.done(dir, ...command).ok);
+    assert.deepEqual(audit(ctx).weakChecks.map(entry => entry.sliceId), ["a"]);
+    write("assert.equal(sum(2, 1), 3)");
+    const done = ctx.done(dir, ...command);
+    assert.ok(done.ok, done.text);
+    assert.doesNotMatch(done.text, /also passes/);
+    assert.equal(audit(ctx).weakChecks, undefined);
+});
+
+test("only recognised local test commands are ever run a second time", () => {
+    for (const argv of [["npm", "test"], ["node", "--test"], ["python", "-m", "pytest"], ["dotnet", "test"]]) assert.ok(isLocalTest(argv), argv.join(" "));
+    for (const argv of [["pwsh", "-File", "deploy.ps1"], ["node", "scripts/deploy.mjs"], ["npm", "run", "deploy"], ["dotnet", "publish"]]) assert.ok(!isLocalTest(argv), argv.join(" "));
+});
+
+test("a long job survives a restart and is collected, not started again", t => {
+    const ctx = repo(t);
+    ctx.plan([slice("a", { verificationCmds: [], prove: [item()] })]);
+    const { worktreePath: dir } = ctx.begin();
+    edit(dir, "a");
+    assert.match(ctx.keel(dir, "test", "reads-well", "--run", "job-42").text, /Start with/);
+    ctx.keel(dir, "test", "reads-well");
+    assert.ok(ctx.keel(dir, "test", "reads-well", "--run", "https://ci.example/job/42").ok);
+    const [found] = JSON.parse(ctx.keel(ctx.main, "workitem", "resume", "demo").out).interrupted;
+    assert.match(found.ticket, /already started: https:\/\/ci\.example\/job\/42/);
+    assert.match(ctx.keel(dir, "test", "reads-well").text, /Collect its result instead of starting another/);
+    assert.ok(report(ctx, dir).ok);
+    edit(dir, "a", "new code\n");
+    assert.doesNotMatch(ctx.keel(dir, "test", "reads-well").text, /job\/42/);
 });

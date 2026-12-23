@@ -12,7 +12,7 @@ const USAGE = `Keel commands
   begin [workstream] [--slice <ticket>] [--host]   Reserve the next ticket and prepare its checkout
   start <attempt> [--session <id>]                 Link the checkout you are in to a ticket
   check -- <command>                               Run a check here and record the result
-  test <item>                                      Get instructions for something an agent must test
+  test <item> [--run <link or ID>]                 Get instructions for something an agent must test, or save a job it started
   prove <item> --result pass|fail|unclear --how <text> --actual <text> [--expected] [--evidence <file or link>]
   own <file>... --reason <text>                    Add files to the ticket in this checkout
   done --summary <text> --review <text> [-- <command>]   Finish the ticket in this checkout
@@ -27,7 +27,7 @@ const options = {
     host: { type: "boolean", default: false }, attempt: { type: "string" }, revision: { type: "string" },
     session: { type: "string" }, summary: { type: "string" }, review: { type: "string" }, limits: { type: "string" }, reason: { type: "string" },
     result: { type: "string" }, how: { type: "string" }, expected: { type: "string" }, actual: { type: "string" }, where: { type: "string" },
-    build: { type: "string" }, tester: { type: "string" }, evidence: { type: "string", multiple: true },
+    build: { type: "string" }, run: { type: "string" }, tester: { type: "string" }, evidence: { type: "string", multiple: true },
     timeout: { type: "string" }, help: { type: "boolean", short: "h", default: false },
 };
 
@@ -66,7 +66,7 @@ async function main() {
         if (!check.passed) process.exitCode = 1;
         return describeCheck(check);
     }
-    if (domain === "test") return startTest({ cwd, testId: positionals[1] });
+    if (domain === "test") return startTest({ cwd, testId: positionals[1], run: values.run });
     if (domain === "prove") {
         const { result, how, expected, actual, where, build, tester, evidence } = values;
         return (await proveWork({ cwd, testId: positionals[1], result, how, expected, actual, where, build, tester, evidence })).message;

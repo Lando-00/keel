@@ -186,6 +186,7 @@ export async function dispatchWorkstreamTool(args = {}, cwd = process.cwd(), ada
                 ...result.held.map(h => `${h.sliceId}: held (${h.deliveryStatus ?? "unknown"})`),
                 ...result.parked.map(p => `${p.sliceId}: parked (${p.reason})`),
                 ...(result.agentTested ?? []).map(item => `${item.sliceId}: ${item.test} was tested by ${item.by === "independent" ? `an independent agent (${item.tester})` : "the agent"}, not seen by Keel: ${item.actual}`),
+                ...(result.weakChecks ?? []).map(item => `${item.sliceId}: ${item.check} also passes without the change`),
                 ...(result.relaxed ?? []).map(item => `${item.sliceId}: no longer required: ${item.dropped}. Reason: ${item.reason}`),
                 ...(result.selfReported ?? []).map(id => `${id}: checks were reported by the worker, not seen by Keel`),
             ].join("\n");

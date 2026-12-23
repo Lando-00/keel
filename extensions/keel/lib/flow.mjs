@@ -12,7 +12,9 @@ import {
 } from "./store.mjs";
 import { checkReport, describeMissing, missingTests } from "./proof.mjs";
 import { keelCommand, renderTestBrief } from "./ticket.mjs";
+import { redact } from "./request.mjs";
 import { resolveRepoTopology, resolveSiblingWorktreePath } from "./topology.mjs";
+import { passesWithoutChange, weakNote } from "./weak-check.mjs";
 import { ensureWorktree } from "./worktree.mjs";
 
 async function git(cwd, ...args) {
@@ -183,6 +185,8 @@ async function readyToTest(cwd) {
     return { ...found, baseSha };
 }
 
+const TESTING_GUIDE = "docs/agents/testing.md";
+
 async function testTarget(cwd, testId) {
     const found = await readyToTest(cwd);
     const { slice, record, checkout, baseSha } = found;
@@ -197,16 +201,21 @@ async function testTarget(cwd, testId) {
         target: { cwd, slug: found.ws.slug, sliceId: slice.sliceId, attemptId: record.attempt.id } };
 }
 
-/** Pins the current code and returns a brief that works for this agent or a fresh one. */
-export async function startTest({ cwd = process.cwd(), testId } = {}) {
-    const { ws, slice, item, digest, manifest, headSha, checkout, storeDir, baseSha, target } = await testTarget(cwd, testId);
+/** Pins the current code and returns a brief that works for this agent or a fresh one. `run` saves a job to collect later. */
+export async function startTest({ cwd = process.cwd(), testId, run } = {}) {
+    const { ws, slice, record, item, digest, manifest, headSha, checkout, storeDir, baseSha, target } = await testTarget(cwd, testId);
+    const open = record.testing?.[testId]?.digest === digest ? record.testing[testId] : null;
+    if (run && !open) throw new Error(`Start with: test ${testId}. Then start the job and save it with --run.`);
     if (item.deployed && (headSha === baseSha || (await untestedInCommit({ cwd: checkout, slice, manifest })).length)) {
         throw new Error("Commit your changes first. A deployed build is matched to its commit.");
     }
-    await recordTestStart({ ...target, testId, digest, headSha });
+    const saved = redact(run ?? open?.run ?? "") || undefined;
+    await recordTestStart({ ...target, testId, digest, headSha: open?.headSha ?? headSha, run: saved });
+    if (run) return `Saved. After a restart, Keel shows this job so its result can be collected: ${saved}`;
     const evidenceDir = join(storeDir, "evidence", slice.sliceId);
     mkdirSync(evidenceDir, { recursive: true });
-    return renderTestBrief({ ws, slice, item, checkout, headSha, evidenceDir });
+    return renderTestBrief({ ws, slice, item, checkout, headSha: open?.headSha ?? headSha, evidenceDir, run: saved,
+        guide: existsSync(join(checkout, TESTING_GUIDE)) ? TESTING_GUIDE : null });
 }
 
 /** Records what a test found. Only a pass with evidence, on unchanged code, counts. */
@@ -222,31 +231,40 @@ export async function proveWork({ cwd = process.cwd(), testId, ...report } = {})
 export async function checkWork({ cwd = process.cwd(), argv, timeoutMs, echo } = {}) {
     if (!argv?.length) throw new Error("Pass the check after --, for example: check -- node --test");
     const { ws, slice, record, checkout, baseSha } = await readyToTest(cwd);
-    const source = () => fingerprintLocal({ cwd: checkout, slice, baseSha }).then(result => result.digest);
-    const before = await source();
+    const source = () => fingerprintLocal({ cwd: checkout, slice, baseSha });
+    const { digest: before } = await source();
     const result = await runCheck(argv, { cwd: checkout, timeoutMs, echo });
-    const changed = await source() !== before;
+    const after = await source();
+    const changed = after.digest !== before;
     const run = { argv, exitCode: result.exitCode, digest: changed ? null : before, durationMs: result.durationMs, planned: isPlanned(slice, argv) };
+    if (run.planned && result.exitCode === 0 && !changed) {
+        // A failure earlier in this ticket already shows the check can tell the difference.
+        const earlier = (record.runs ?? []).filter(item => showCommand(item.argv) === showCommand(argv));
+        const known = earlier.some(item => item.exitCode) ? false : earlier.find(item => item.digest === before && item.weak !== undefined)?.weak;
+        run.weak = known ?? await passesWithoutChange({ argv, checkout, slice, manifest: after.manifest, baseSha, durationMs: result.durationMs });
+    }
     const log = [`Command: ${showCommand(argv)}`, `Exit code: ${result.exitCode ?? "timed out"}`, `Source: ${before}`, "", result.output].join("\n");
     await recordCheckRun({ cwd, slug: ws.slug, sliceId: slice.sliceId, attemptId: record.attempt.id, run, log });
     return { ...run, passed: result.exitCode === 0 && !changed, changedSource: changed, timedOut: result.timedOut };
 }
 
-export function describeCheck({ argv, exitCode, timedOut, changedSource, planned, durationMs }) {
+export function describeCheck({ argv, exitCode, timedOut, changedSource, planned, durationMs, weak }) {
     const name = showCommand(argv);
     if (timedOut) return `Timed out: ${name}`;
     if (exitCode !== 0) return `Failed (exit ${exitCode}): ${name}`;
     if (changedSource) return `${name} passed but changed your ticket's files, so the result describes older code. Run it again.`;
-    return `Passed in ${(durationMs / 1000).toFixed(1)}s: ${name}${planned ? "" : " (extra check, not in the plan)"}`;
+    return `Passed in ${(durationMs / 1000).toFixed(1)}s: ${name}${planned ? "" : " (extra check, not in the plan)"}${weak ? `\n${weakNote(argv)}` : ""}`;
 }
 
 /** Finishes the ticket using checks Keel saw pass on the current files. */
 export async function finishWork({ cwd = process.cwd(), summary, review, limits, argv, timeoutMs, echo } = {}) {
     const missing = [["--summary", summary], ["--review", review]].filter(([, value]) => !value?.trim()).map(([flag]) => flag);
     if (missing.length) throw new Error(`Add ${missing.join(" and ")}. Example: done --summary "Added the toggle" --review "Read the full diff; no unrelated edits"`);
+    let note = "";
     if (argv?.length) {
         const check = await checkWork({ cwd, argv, timeoutMs, echo });
         if (!check.passed) return { finished: false, message: describeCheck(check) };
+        if (check.weak) note = `\n${weakNote(argv)}`;
     }
     const found = await locateWorker({ cwd });
     await requireReady(found);
@@ -285,7 +303,7 @@ export async function finishWork({ cwd = process.cwd(), summary, review, limits,
             review, outcome: summary, limits, evidenceRoot: "keel", evidencePath: run?.receipt ?? test.receipt.path });
         const { status } = await resumeWorkstream({ cwd, slug: ws.slug, action: "audit" });
         const empty = await git(checkout, "rev-parse", "HEAD") === done.localCompletion.baseSha && !await git(checkout, "status", "--porcelain");
-        return { finished: true, record: done, message: `Finished ${slice.sliceId}. Workstream: ${status}.${empty ? " Note: this ticket changed no files." : ""}` };
+        return { finished: true, record: done, message: `Finished ${slice.sliceId}. Workstream: ${status}.${empty ? " Note: this ticket changed no files." : ""}${note}` };
     }
     const dirty = await git(checkout, "status", "--porcelain");
     if (dirty) return { finished: false, message: `Commit your changes on this branch, then run done again. The passing checks still count.\n${dirty}` };
@@ -295,5 +313,5 @@ export async function finishWork({ cwd = process.cwd(), summary, review, limits,
     const done = await updateSliceStatus({ ...guard, attemptId: active ? record.attempt.id : undefined, coordinator: !active,
         targetBranch: record.targetBranch ?? record.attempt.baseBranch, baseSha, headSha, state: "verified", workerFinished: active || undefined,
         checks: { testsPassed: true, codeReviewClean: true, ...carveChecks }, notes: `${summary} Reviewed: ${review}` });
-    return { finished: true, record: done, message: `Finished ${slice.sliceId} at ${headSha.slice(0, 7)}. Ready for a PR from ${record.branch} into ${done.targetBranch}.` };
+    return { finished: true, record: done, message: `Finished ${slice.sliceId} at ${headSha.slice(0, 7)}. Ready for a PR from ${record.branch} into ${done.targetBranch}.${note}` };
 }
