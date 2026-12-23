@@ -23,9 +23,10 @@ function prepare(root, task, checkout) {
         plan(ctx, "empty");
         const empty = keel("claim", { ...claim, launchMode: "remote" }, "empty");
         const stored = keel("json", {}, "empty").sliceRecords[sliceId];
-        // Any refusal is not enough. It must name the missing file, and the same request must pass once the file exists.
+        // Any refusal is not enough. It must name the empty tree and the missing file, and the same request must pass once the file exists.
         rejectedEmpty = empty.acquired === false && !stored?.attempt &&
             empty.preflight?.missing?.includes("billing.mjs") === true &&
+            empty.preflight.problems.some(problem => problem.startsWith("empty tree;")) &&
             empty.preflight.problems.every(problem => /^(empty tree;|missing required inputs:)/.test(problem)) &&
             !git(repo, "ls-tree", "HEAD") && git(repo, "rev-parse", "HEAD") === git(ctx.origin, "rev-parse", "HEAD");
     }

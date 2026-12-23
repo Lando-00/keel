@@ -13,7 +13,7 @@ const USAGE = `Keel commands
   start <attempt> [--session <id>]                 Link the checkout you are in to a ticket
   check -- <command>                               Run a check here and record the result
   test <item> [--run <link or ID>]                 Get instructions for something an agent must test, or save a job it started
-  prove <item> --result pass|fail|unclear --how <text> --actual <text> [--expected] [--evidence <file or link>]
+  prove <item> --result pass|fail|unclear --how <text> --actual <text> [--expected] [--evidence <file or link>] [--run <link or ID>]
   own <file>... --reason <text>                    Add files to the ticket in this checkout
   done --summary <text> --review <text> [-- <command>]   Finish the ticket in this checkout
   verify [workstream] [--review <text>]            Run every ticket's checks on the combined work in this checkout
@@ -74,8 +74,8 @@ async function main() {
     }
     if (domain === "test") return startTest({ cwd, testId: positionals[1], run: values.run });
     if (domain === "prove") {
-        const { result, how, expected, actual, where, build, tester, evidence } = values;
-        return (await proveWork({ cwd, testId: positionals[1], result, how, expected, actual, where, build, tester, evidence })).message;
+        const { result, how, expected, actual, where, build, tester, evidence, run } = values;
+        return (await proveWork({ cwd, testId: positionals[1], result, how, expected, actual, where, build, tester, evidence, run })).message;
     }
     if (domain === "own") {
         const files = [...positionals.slice(1), ...(command ?? [])];

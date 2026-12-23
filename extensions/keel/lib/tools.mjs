@@ -49,6 +49,7 @@ async function inventoryFor(slices, cwd) {
 
 export async function dispatchWorkstreamTool(args = {}, cwd = process.cwd(), adapter, userMessages) {
     const action = args.action || "status";
+    if (args.request != null && typeof args.request !== "string") throw new Error("'request' must be text: the user's own words about this goal.");
     // Read the conversation before starting work, and save it once the plan exists.
     const remember = async slug => {
         const spoken = userMessages ? await userMessages().catch(() => []) : [];

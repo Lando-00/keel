@@ -7,6 +7,15 @@ import { runCommand } from "./command.mjs";
 import { changedObjects } from "./evidence.mjs";
 
 const TEST_FILE = /(^|\/)(tests?|specs?|__tests__|e2e)\/|[._-](test|spec)\.[^/]+$|(^|\/)test_[^/]+\.py$/i;
+// Projects such as src/Foo.Tests/ and files such as CalcTests.cs. The capital T keeps names like "latest" out.
+const TEST_FOLDER = /(^|\/)[^/]*[._-](unit|integration|functional|acceptance)?tests?\//i;
+const TEST_NAME = /[a-z0-9]Tests?(\/|\.[a-z]+$)/;
+export const isTestFile = path => [TEST_FILE, TEST_FOLDER, TEST_NAME].some(pattern => pattern.test(path));
+const PROJECT_FILE = /\.(slnx?|[a-z]+proj|props|targets)$/i;
+// The old code did not get as far as running the tests, so it says nothing about them.
+const LOAD_ERROR = /ERR_MODULE_NOT_FOUND|Cannot find module|does not provide an export named|SyntaxError:|\bImportError\b|ModuleNotFoundError|Test suite failed to run|\[build failed\]|could not compile|\berror (CS|FS|BC|TS|MSB)\d+|Build FAILED/;
+export const failedToLoad = output => LOAD_ERROR.test(output ?? "");
+export const UNLOADED = "unloaded";
 const RUNNERS = /^(jest|vitest|mocha|ava|pytest|rspec|phpunit)$/;
 const MAX_FILES = 5000;
 const MAX_MS = 60_000;
@@ -57,7 +66,7 @@ function linkPackages(checkout, old) {
     return links;
 }
 
-/** Returns true when the check passes without the change, false when it fails, null when Keel did not compare. */
+/** Returns true when the check passes without the change, false when it fails, UNLOADED when the tests could not start there, null when Keel did not compare. */
 export async function passesWithoutChange({ argv, checkout, slice, manifest, baseSha, durationMs }) {
     if (!isLocalTest(argv) || durationMs > MAX_MS || manifest.length > MAX_FILES) return null;
     let root = null;
@@ -65,7 +74,9 @@ export async function passesWithoutChange({ argv, checkout, slice, manifest, bas
     // This is only advice, so nothing that goes wrong here may affect the real check.
     try {
         const changed = await changedObjects({ cwd: checkout, slice, manifest, baseSha });
-        if (!changed.some(([path]) => !TEST_FILE.test(path))) return null;
+        if (!changed.some(([path]) => !isTestFile(path))) return null;
+        // The old solution or project would not include the new tests.
+        if (/(^|[\\/])dotnet(\.\w+)?$/i.test(argv[0]) && changed.some(([path]) => PROJECT_FILE.test(path))) return null;
         const listed = await runCommand("git", ["ls-tree", "-r", "--name-only", baseSha], { cwd: checkout });
         if (!listed.ok || listed.stdoutTruncated || listed.stdout.split("\n").length > MAX_FILES) return null;
         root = mkdtempSync(join(tmpdir(), "keel-old-"));
@@ -74,7 +85,7 @@ export async function passesWithoutChange({ argv, checkout, slice, manifest, bas
         const archive = join(root, "base.tar");
         if (!(await runCommand("git", ["archive", "--format=tar", "-o", archive, baseSha], { cwd: checkout })).ok) return null;
         if (!(await runCommand("tar", ["-xf", "base.tar", "-C", "code"], { cwd: root })).ok) return null;
-        for (const [path, oid] of changed.filter(([path]) => TEST_FILE.test(path))) {
+        for (const [path, oid] of changed.filter(([path]) => isTestFile(path))) {
             const target = join(old, path);
             if (oid === null) rmSync(target, { force: true });
             else {
@@ -84,7 +95,8 @@ export async function passesWithoutChange({ argv, checkout, slice, manifest, bas
         }
         links = linkPackages(checkout, old);
         const result = await runCheck(argv, { cwd: old, timeoutMs: durationMs * 2 + 10_000, echo: false });
-        return result.timedOut ? null : result.exitCode === 0;
+        if (result.timedOut) return null;
+        return result.exitCode !== 0 && failedToLoad(result.output) ? UNLOADED : result.exitCode === 0;
     } catch (error) {
         links = error.links ?? links;
         return null;
@@ -96,4 +108,5 @@ export async function passesWithoutChange({ argv, checkout, slice, manifest, bas
         } catch {}
     }
 }
+export const unloadedNote = "Note: on the old code these tests stop before they run, so Keel cannot tell whether they would catch a mistake. That is normal when a test imports something new. Make sure it checks results, not only that the code loads.";
 export const weakNote = argv => `Note: \`${showCommand(argv)}\` also passes without your change, so it may not prove it. That is normal for a refactor. Otherwise add a test that fails without the change.`;

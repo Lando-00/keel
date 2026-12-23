@@ -91,7 +91,7 @@ function ticket({ ws, slice, record, carvePlan, carveInventory }) {
 /** Instructions for one test. They stand alone, because the tester may be a fresh agent. */
 export function renderTestBrief({ ws, slice, item, checkout, headSha, evidenceDir, run, guide }) {
     const report = keelCommand(`prove ${item.id} --cwd ${shellPath(checkout)} --result <pass|fail|unclear> --how "<what you did>" --expected "<what should happen>" --actual "<what happened>" --evidence "<file or link>"${
-        item.deployed ? ` --build <commit the service reports>` : ""}${item.by === "independent" ? ` --tester "<your model or name>"` : ""}`);
+        item.deployed ? ` --build <commit the service reports>` : ""}${run ? ` --run ${JSON.stringify(run)}` : ""}${item.by === "independent" ? ` --tester "<your model or name>"` : ""}`);
     return `${[
         `# Test: ${item.what}`, "",
         item.by === "independent" ? "You did not write this code. Try to show that it does not work. Do not change it. Report every problem you find at once. Fail it only for a problem that would matter to the user, and mention smaller ones in what happened." : "Test the behavior itself, not the code you meant to write.",
@@ -101,7 +101,7 @@ export function renderTestBrief({ ws, slice, item, checkout, headSha, evidenceDi
         ...(run ? [`A job is already running for this exact code: ${run}. Collect its result instead of starting another.`] : []),
         ...(guide ? [`How this project is tested: ${guide}`] : []),
         "", "This brief is all you need. Choose your own method, and write any commands or scripts you need outside the checkout. Ask before using anything costly or shared, unless the project's testing guide allows it.",
-        `If the test starts a long job, save its link or ID with: ${keelCommand(`test ${item.id} --cwd ${shellPath(checkout)} --run "<link or ID>"`)}`,
+        `If the test starts a long job, save its link or ID with: ${keelCommand(`test ${item.id} --cwd ${shellPath(checkout)} --run "<link or ID>"`)}. Then add the same --run to your report.`,
         `Save proof such as responses, logs or screenshots in ${evidenceDir}. Leave out secrets.`,
         ...renderRequest(ws.request),
         "", "## Report", "Say `unclear` if you could not tell. A problem with the environment is `unclear`, not `fail`.", "```", report, "```", "Repeat `--evidence` for each file.",
