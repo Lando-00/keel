@@ -19,7 +19,8 @@ Load `keel_workstream` with `tool_search_tool`. Load `keel_carve` only to split 
 
 1. To continue saved work, use `resume` with the user's own words as the goal, and follow [recovery](references/recovery.md). Do not replan finished decisions.
 2. Otherwise state the outcome, how it will be proven and any limits. Read the code before planning.
-3. Settle technical questions yourself by running or reading something. Ask the user only about product choices, together, with a recommendation. For a large or contested design, use `grill-docs`.
+3. Settle questions yourself by running or reading something. When several need real digging, or the design is contested, use `grill-docs`: it answers what evidence can settle and brings the user only the rest.
+4. If the goal is to improve something, aim for 100x. Measure first, find what limits it, and question whether that part needs to exist. If you stop short, show the limit: the measurement, what you tried, and what would have to change to pass it. "Too hard" is not proof. Never weaken a check to reach a number.
 
 Record a decision or fact only when a worker must know it and could not see it in the code. Record a question only if it is a product choice still waiting for the user.
 
@@ -42,10 +43,10 @@ Mark tickets local only when the user does not want anything pushed. Name a risk
 3. Let workers work. They finish with the `done` command in the ticket, which runs the check. Read the result rather than asking for a report.
 4. Open PRs only when asked or already agreed. For stacks, landing and stopped workers, see [delivery](references/delivery.md).
 
-Judge other agents' objections on evidence. An objection with a failing example is a bug. One without is an opinion. Ask one fresh reviewer to look at risky or visible work, for two rounds at most.
+For risky or visible work, ask a challenger to break the result, for two rounds at most. **Use a challenger from a different company than your own model. If none is available, use a fresh agent and say so.** An objection counts when it comes with a failing example or a measurement. Otherwise it is an opinion.
 
 **Done when:** `audit` reports `complete`. An empty queue is not completion.
 
 ## Report
 
-Check the result against the user's own words, not just the tickets. Then tell them what now works, how it was shown, and anything unproven or waiting on them. If the audit lists self-reported checks, say so. Leave out ticket, attempt and revision numbers unless asked.
+Check the result against the user's own words, not just the tickets. Then tell them what now works, how it was shown, and anything unproven or waiting on them. List the choices you made for them, so they can overrule any. If the audit lists self-reported checks, say so. Leave out ticket, attempt and revision numbers unless asked.
