@@ -38,6 +38,7 @@ import {
     resolveGoal,
     resumeWorkstream,
     setPrStrategy,
+    similarUnfinished,
     switchWorkstream,
     updateSliceStatus,
 } from "./store.mjs";
@@ -60,6 +61,11 @@ export async function dispatchWorkstreamTool(args = {}, cwd = process.cwd(), ada
     };
     switch (action) {
         case "open": {
+            const similar = args.slug || args.separate || !args.slices?.length ? [] : await similarUnfinished({ cwd, title: args.title, ref: args.ref });
+            if (similar.length) {
+                return JSON.stringify({ needsChoice: true, opened: false, choices: similar,
+                    message: "Unfinished work looks like the same goal. Resume it, unless the user wants a separate one. To start separately, open again with separate set to true and a different title." }, null, 2);
+            }
             const ws = await openWorkstream({
                 cwd,
                 slug: args.slug,
@@ -82,6 +88,8 @@ export async function dispatchWorkstreamTool(args = {}, cwd = process.cwd(), ada
         case "start":
             return startWorker({ cwd: args.worktreePath ?? cwd, attemptId: args.attemptId, sessionId: args.sessionId });
         case "check":
+        case "test":
+        case "prove":
         case "done":
             throw new Error(`Run '${action}' from the ticket's checkout with the Keel command in the ticket, so your normal command approval applies.`);
         case "status": {
@@ -177,6 +185,8 @@ export async function dispatchWorkstreamTool(args = {}, cwd = process.cwd(), ada
                 ...result.evidenceGaps.map(gap => `${gap.sliceId ?? "workstream"}: ${gap.reason}`),
                 ...result.held.map(h => `${h.sliceId}: held (${h.deliveryStatus ?? "unknown"})`),
                 ...result.parked.map(p => `${p.sliceId}: parked (${p.reason})`),
+                ...(result.agentTested ?? []).map(item => `${item.sliceId}: ${item.test} was tested by ${item.by === "independent" ? `an independent agent (${item.tester})` : "the agent"}, not seen by Keel: ${item.actual}`),
+                ...(result.relaxed ?? []).map(item => `${item.sliceId}: no longer required: ${item.dropped}. Reason: ${item.reason}`),
                 ...(result.selfReported ?? []).map(id => `${id}: checks were reported by the worker, not seen by Keel`),
             ].join("\n");
         }

@@ -2,7 +2,7 @@
 // Command line for workers, scripts and automated checks.
 
 import { parseArgs } from "node:util";
-import { checkWork, describeCheck, finishWork, ownFiles } from "../extensions/keel/lib/flow.mjs";
+import { checkWork, describeCheck, finishWork, ownFiles, proveWork, startTest } from "../extensions/keel/lib/flow.mjs";
 import { loadedAdapter } from "../extensions/keel/lib/provenance.mjs";
 import {
     dispatchAdviseTool, dispatchCarveTool, dispatchWorkstreamTool, dispatchWorktreeTool,
@@ -12,6 +12,8 @@ const USAGE = `Keel commands
   begin [workstream] [--slice <ticket>] [--host]   Reserve the next ticket and prepare its checkout
   start <attempt> [--session <id>]                 Link the checkout you are in to a ticket
   check -- <command>                               Run a check here and record the result
+  test <item>                                      Get instructions for something an agent must test
+  prove <item> --result pass|fail|unclear --how <text> --actual <text> [--expected] [--evidence <file or link>]
   own <file>... --reason <text>                    Add files to the ticket in this checkout
   done --summary <text> --review <text> [-- <command>]   Finish the ticket in this checkout
   workitem <action> [workstream] [--json <object>]  Any other workstream action
@@ -24,6 +26,8 @@ const options = {
     "launch-mode": { type: "string" }, head: { type: "string" }, force: { type: "boolean", default: false },
     host: { type: "boolean", default: false }, attempt: { type: "string" }, revision: { type: "string" },
     session: { type: "string" }, summary: { type: "string" }, review: { type: "string" }, limits: { type: "string" }, reason: { type: "string" },
+    result: { type: "string" }, how: { type: "string" }, expected: { type: "string" }, actual: { type: "string" }, where: { type: "string" },
+    build: { type: "string" }, tester: { type: "string" }, evidence: { type: "string", multiple: true },
     timeout: { type: "string" }, help: { type: "boolean", short: "h", default: false },
 };
 
@@ -61,6 +65,11 @@ async function main() {
         const check = await checkWork({ cwd, argv: command, timeoutMs });
         if (!check.passed) process.exitCode = 1;
         return describeCheck(check);
+    }
+    if (domain === "test") return startTest({ cwd, testId: positionals[1] });
+    if (domain === "prove") {
+        const { result, how, expected, actual, where, build, tester, evidence } = values;
+        return (await proveWork({ cwd, testId: positionals[1], result, how, expected, actual, where, build, tester, evidence })).message;
     }
     if (domain === "own") {
         const files = [...positionals.slice(1), ...(command ?? [])];

@@ -61,9 +61,9 @@ export function formatWorkstreamSummary(ws, frontier, report) {
         lines.push("  The user's own request is not saved. Pass it word for word as `request` so later workers have it.");
     }
     if (frontier?.ready?.length) lines.push(`  Next: begin ${frontier.ready.map(item => item.sliceId).join(" or ")}`);
-    const unchecked = (ws.strategy?.slices ?? []).filter(s => !s.verificationCmds?.length && !ws.sliceRecords?.[s.sliceId]?.attempt);
+    const unchecked = (ws.strategy?.slices ?? []).filter(s => !s.verificationCmds?.length && !s.prove?.length && !ws.sliceRecords?.[s.sliceId]?.attempt);
     if (unchecked.length && ws.strategy.profile !== "explore") {
-        lines.push(`  No exact check for: ${unchecked.map(s => s.sliceId).join(", ")}. Add verificationCmds so Keel can confirm the right test ran.`);
+        lines.push(`  No exact check for: ${unchecked.map(s => s.sliceId).join(", ")}. Add verificationCmds, or prove for something an agent must test.`);
     }
 
     return lines.join("\n");

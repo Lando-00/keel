@@ -424,6 +424,39 @@
                     "type": "string"
                   },
                   "description": "Real risks in this ticket, using keel_advise_skills names. Omit for ordinary work."
+                },
+                "prove": {
+                  "type": "array",
+                  "description": "Only for results no command can settle, such as a deployed service, a screen or answer quality. An agent tests each one and hands in evidence. Keel flags them in the audit. Leave out when commands are enough.",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "description": "Short name, e.g. search-works."
+                      },
+                      "what": {
+                        "type": "string",
+                        "description": "What must be true, in the user's terms."
+                      },
+                      "by": {
+                        "type": "string",
+                        "enum": [
+                          "agent",
+                          "independent"
+                        ],
+                        "description": "agent (default): the worker may test it. independent: a fresh agent that did not write the code."
+                      },
+                      "deployed": {
+                        "type": "boolean",
+                        "description": "Must be tested on a deployed build of this exact commit."
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "what"
+                    ]
+                  }
                 }
               },
               "required": [
@@ -544,7 +577,7 @@
           },
           "reason": {
             "type": "string",
-            "description": "Justification for a file grant or confirmed release reason, e.g. spawn_failed or worker_stopped."
+            "description": "Why: for a file grant, a release (e.g. spawn_failed or worker_stopped), or a plan change that drops required proof."
           },
           "spawnFailed": {
             "type": "boolean"
@@ -696,11 +729,15 @@
               "observed",
               "reported"
             ],
-            "description": "observed (default when tickets name checks) accepts only checks Keel ran. reported trusts the worker and is flagged in the audit."
+            "description": "observed (default when tickets say how they are proven) accepts only checks Keel ran and tests with evidence. reported trusts the worker and is flagged in the audit."
           },
           "request": {
             "type": "string",
             "description": "For open: the user's words about this goal, word for word. Leave out to save the whole chat, which is right unless it covered other work first."
+          },
+          "separate": {
+            "type": "boolean",
+            "description": "For open: start a new goal even though similar work is unfinished. Only when the user wants both."
           }
         },
         "required": [

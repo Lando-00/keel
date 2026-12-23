@@ -1,15 +1,17 @@
 import { randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
 import { canonicalComparePath, isValidSlug, runCommand } from "./command.mjs";
 import { isPlanned, missingChecks, plannedChecks, runCheck, showCommand } from "./checks.mjs";
 import { auditCarve } from "./carve.mjs";
-import { fingerprintLocal } from "./evidence.mjs";
+import { fingerprintLocal, untestedInCommit } from "./evidence.mjs";
 import { localBase, outsideChanges } from "./local-delivery.mjs";
 import {
-    amendOwnership, buildHandoffPacket, claimSlice, computeWorkstreamFrontier, getWorkstream, locateWorker, recordCheckRun,
+    amendOwnership, buildHandoffPacket, claimSlice, computeWorkstreamFrontier, getWorkstream, locateWorker, recordCheckRun, recordTestResult, recordTestStart,
     recordWorkerEvidence, releaseSlice, resumeWorkstream, updateSliceStatus,
 } from "./store.mjs";
-import { keelCommand } from "./ticket.mjs";
+import { checkReport, describeMissing, missingTests } from "./proof.mjs";
+import { keelCommand, renderTestBrief } from "./ticket.mjs";
 import { resolveRepoTopology, resolveSiblingWorktreePath } from "./topology.mjs";
 import { ensureWorktree } from "./worktree.mjs";
 
@@ -168,17 +170,58 @@ export async function ownFiles({ cwd = process.cwd(), files, reason, ...options 
         expectedRevision: record.revision, files, reason });
 }
 
-/** Runs one check in the ticket's checkout and records what happened. */
-export async function checkWork({ cwd = process.cwd(), argv, timeoutMs, echo } = {}) {
-    if (!argv?.length) throw new Error("Pass the check after --, for example: check -- node --test");
+/** Finds the ticket in this checkout, and refuses if the checkout holds changes that are not its own. */
+async function readyToTest(cwd) {
     const found = await locateWorker({ cwd });
     await requireReady(found);
-    const { ws, slice, record, checkout } = found;
+    const { slice, checkout } = found;
     const baseSha = await testedBase(found);
     const outside = await outsideChanges(checkout, slice, baseSha);
     if (outside.length) {
         throw new Error(`These changes are outside your ticket: ${outside.join(", ")}. Undo them, or claim a file you need with: ${keelCommand(`own <file> --reason "<why>"`)}`);
     }
+    return { ...found, baseSha };
+}
+
+async function testTarget(cwd, testId) {
+    const found = await readyToTest(cwd);
+    const { slice, record, checkout, baseSha } = found;
+    const items = slice.prove ?? [];
+    const item = items.find(entry => entry.id === testId);
+    if (!item) {
+        throw new Error(items.length ? `This ticket has no test '${testId ?? ""}'. Its tests: ${items.map(entry => entry.id).join(", ")}.`
+            : "This ticket needs no agent test. Use check for commands.");
+    }
+    const { digest, manifest } = await fingerprintLocal({ cwd: checkout, slice, baseSha });
+    return { ...found, item, digest, manifest, headSha: await git(checkout, "rev-parse", "HEAD"),
+        target: { cwd, slug: found.ws.slug, sliceId: slice.sliceId, attemptId: record.attempt.id } };
+}
+
+/** Pins the current code and returns a brief that works for this agent or a fresh one. */
+export async function startTest({ cwd = process.cwd(), testId } = {}) {
+    const { ws, slice, item, digest, manifest, headSha, checkout, storeDir, baseSha, target } = await testTarget(cwd, testId);
+    if (item.deployed && (headSha === baseSha || (await untestedInCommit({ cwd: checkout, slice, manifest })).length)) {
+        throw new Error("Commit your changes first. A deployed build is matched to its commit.");
+    }
+    await recordTestStart({ ...target, testId, digest, headSha });
+    const evidenceDir = join(storeDir, "evidence", slice.sliceId);
+    mkdirSync(evidenceDir, { recursive: true });
+    return renderTestBrief({ ws, slice, item, checkout, headSha, evidenceDir });
+}
+
+/** Records what a test found. Only a pass with evidence, on unchanged code, counts. */
+export async function proveWork({ cwd = process.cwd(), testId, ...report } = {}) {
+    const { item, digest, record, target } = await testTarget(cwd, testId);
+    const { entry, files } = checkReport({ item, digest, report, cwd, started: record.testing?.[testId] });
+    await recordTestResult({ ...target, entry, files });
+    return { ...entry, message: entry.result === "pass" ? `Recorded: ${testId} passed.`
+        : `Recorded: ${testId} ${entry.result === "fail" ? "failed" : "is unclear"}. The ticket cannot finish until a new test of it passes.` };
+}
+
+/** Runs one check in the ticket's checkout and records what happened. */
+export async function checkWork({ cwd = process.cwd(), argv, timeoutMs, echo } = {}) {
+    if (!argv?.length) throw new Error("Pass the check after --, for example: check -- node --test");
+    const { ws, slice, record, checkout, baseSha } = await readyToTest(cwd);
     const source = () => fingerprintLocal({ cwd: checkout, slice, baseSha }).then(result => result.digest);
     const before = await source();
     const result = await runCheck(argv, { cwd: checkout, timeoutMs, echo });
@@ -211,10 +254,14 @@ export async function finishWork({ cwd = process.cwd(), summary, review, limits,
     const baseSha = await testedBase(found);
     const { digest } = await fingerprintLocal({ cwd: checkout, slice, baseSha });
     const waiting = missingChecks(slice, record.runs, digest);
+    const untested = missingTests(slice, record, digest);
     const run = record.runs?.findLast(item => item.exitCode === 0 && item.digest === digest);
-    if (waiting.length || !run) {
-        const list = waiting.length ? waiting : plannedChecks(slice).length ? plannedChecks(slice) : [["<your check>"]];
-        return { finished: false, message: `Not finished. These checks have not passed on the current files:\n${list.map(item => keelCommand(`check -- ${showCommand(item)}`)).join("\n")}` };
+    const test = record.tests?.findLast(item => item.result === "pass" && item.digest === digest);
+    if (waiting.length || untested.length || !(run || (slice.prove?.length && test))) {
+        const list = waiting.length || untested.length ? waiting : plannedChecks(slice).length ? plannedChecks(slice) : [["<your check>"]];
+        const steps = [...list.map(item => keelCommand(`check -- ${showCommand(item)}`)),
+            ...untested.map(item => `${keelCommand(`test ${item.id}`)}\n  ${describeMissing(item)}`)];
+        return { finished: false, message: `Not finished. These have not passed on the current files:\n${steps.join("\n")}` };
     }
     const guard = { cwd, slug: ws.slug, sliceId: slice.sliceId, expectedRevision: record.revision };
     const carved = slice.carveRequired || record.carveRequired || ws.carveSummary?.plannedSlices.includes(slice.sliceId);
@@ -235,7 +282,7 @@ export async function finishWork({ cwd = process.cwd(), summary, review, limits,
     if (slice.noPush) {
         const done = await recordWorkerEvidence({ ...guard, action: "complete_local", attemptId: record.attempt.id, noPush: true,
             checks: { testsPassed: true, codeReviewClean: true, ...carveChecks },
-            review, outcome: summary, limits, evidenceRoot: "keel", evidencePath: run.receipt });
+            review, outcome: summary, limits, evidenceRoot: "keel", evidencePath: run?.receipt ?? test.receipt.path });
         const { status } = await resumeWorkstream({ cwd, slug: ws.slug, action: "audit" });
         const empty = await git(checkout, "rev-parse", "HEAD") === done.localCompletion.baseSha && !await git(checkout, "status", "--porcelain");
         return { finished: true, record: done, message: `Finished ${slice.sliceId}. Workstream: ${status}.${empty ? " Note: this ticket changed no files." : ""}` };
